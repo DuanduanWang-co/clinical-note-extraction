@@ -1,0 +1,32 @@
+"""检查每一条抽取结果能否在原文中找到依据。
+
+注意：这里只做字面核查，不能判断语义（例如否认状态是否标对）。
+"""
+import re
+import unicodedata
+
+from app.schema import Item
+
+# 英文单词和数字按整体切分，其他字符（含汉字、标点）逐个切分
+TOKEN = re.compile(r"[a-z]+|\d+|[^\sa-z\d]")
+
+
+def normalize(text: str) -> str:
+    """统一全角/半角和大小写，切分后用空格连接，首尾补空格。"""
+    tokens = TOKEN.findall(unicodedata.normalize("NFKC", text).lower())
+    return f" {' '.join(tokens)} " if tokens else ""
+
+
+def contains(text: str, part: str) -> bool:
+    """part 是否作为完整片段出现在 text 中（不会匹配到单词内部）。"""
+    needle = normalize(part)
+    return bool(needle) and needle in normalize(text)
+
+
+def verify(item: Item, note: str) -> str:
+    """返回 verified / review / not_found。"""
+    if not contains(note, item.evidence):
+        return "not_found"   # 依据是编造或改写的
+    if not contains(item.evidence, item.name):
+        return "review"      # 依据存在，但里面没有这个名称
+    return "verified"

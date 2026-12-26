@@ -1,0 +1,55 @@
+# 病历结构化抽取与依据核查
+
+用 DeepSeek 从病历文本中抽取诊断、用药、过敏史和异常结果，并核查每一条能否在原文中找到依据。
+
+> 仅供学习演示，不用于临床决策。示例病例均为虚构。
+> 病历文本会发送到 DeepSeek 的外部 API，请勿输入真实患者数据。
+
+## 安装
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
+```
+
+依赖版本锁定在 `constraints.txt`。只运行、不开发时，装 `requirements.txt` 即可。
+
+## 运行
+
+```powershell
+.venv\Scripts\python main.py data/sample_note.txt
+```
+
+## 检查
+
+```powershell
+.venv\Scripts\python -m ruff check .
+.venv\Scripts\python -m pytest
+```
+
+两项都不需要 API key。推送到 GitHub 后，CI 会自动运行它们。
+
+## 评测
+
+把 MACCROBAT2020 解压到 `data/external/maccrobat/`（不入库），然后运行：
+
+```powershell
+.venv\Scripts\python evaluate.py --split dev --limit 3
+```
+
+会调用 DeepSeek 并产生费用；结果缓存在 `outputs/cache/`，加 `--fresh` 可忽略缓存。
+开发集 20 篇用于调提示词，测试集 50 篇只用于最终验收。
+
+## 进度
+
+- [x] 文本 → JSON
+- [x] 原文依据核查
+- [x] 评测脚本
+- [x] 阶段 0：依赖锁定、代码检查、CI
+- [ ] 阶段 1：评测基线（开发集目前只跑了 3/20 篇；中文评测集未建）
+- [ ] 阶段 2：分层重构
+- [ ] 阶段 3：核查、重抽、转人工的循环
+- [ ] 阶段 4：API、数据库、鉴权
+- [ ] 阶段 5：复核界面
+- [ ] 阶段 6：部署与监控
