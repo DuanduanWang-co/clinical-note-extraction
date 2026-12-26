@@ -3,7 +3,7 @@ import json
 import pytest
 
 from pipelines import prepare_data
-from pipelines.prepare_data import load_gold, prepare, split_ids, validate
+from pipelines.prepare_data import load_gold, load_ignored, prepare, split_ids, validate
 
 TEXT = "No fever. Father had asthma."
 ANN = (
@@ -79,3 +79,8 @@ def test_prepare_writes_nothing_on_error(source, tmp_path, break_it):
     break_it(source)
     assert prepare(source, tmp_path / "out")["errors"]
     assert not (tmp_path / "out").exists()
+
+
+def test_load_ignored_separates_tests_and_values():
+    ann = "T1\tLab_value 0 4\thigh\nT2\tDiagnostic_procedure 5 8\tCRP\nT3\tDiagnostic_procedure 9 12\tCRP"
+    assert load_ignored(ann) == {"tests": ["CRP"], "values": ["high"]}

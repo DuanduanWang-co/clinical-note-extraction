@@ -42,6 +42,25 @@ def load_records(split: str) -> list:
         return [json.loads(line) for line in file]
 
 
+def related(a: str, b: str) -> bool:
+    """名称相同，或一方完整包含另一方。"""
+    a, b = term(a), term(b)
+    return contains(a, b) or contains(b, a)
+
+
+def is_ignored(item: dict, gold: list, ignored: dict) -> bool:
+    """未匹配的条目是否其实是检查或化验。与诊断/异常答案也沾边的不算，仍计为多抽。
+
+    结果值多是 enlarged、positive 这类通用词，必须完全同名，否则会误排除真正的多抽。
+    """
+    if item["category"] != "problem":
+        return False
+    if any(g["category"] == "problem" and related(item["name"], g["name"]) for g in gold):
+        return False
+    return (any(related(item["name"], name) for name in ignored["tests"])
+            or any(term(item["name"]) == term(name) for name in ignored["values"]))
+
+
 def match(gold: list, predicted: list) -> list:
     """一对一匹配：类别相同且名称互相包含。优先名称完全一致，其次状态一致。"""
     pairs, used_gold, used_pred = [], set(), set()
@@ -52,8 +71,7 @@ def match(gold: list, predicted: list) -> list:
                     continue
                 if same_status and p["status"] != g["status"]:
                     continue
-                a, b = term(p["name"]), term(g["name"])
-                if a == b if exact else (contains(a, b) or contains(b, a)):
+                if term(p["name"]) == term(g["name"]) if exact else related(p["name"], g["name"]):
                     pairs.append((i, j))
                     used_pred.add(i)
                     used_gold.add(j)
@@ -120,10 +138,14 @@ def main() -> None:
 
         matched_pred = {i for i, _ in pairs}
         matched_gold = {j for _, j in pairs}
+        extra = [p for i, p in enumerate(predicted) if i not in matched_pred]
+        ignored = [p for p in extra if is_ignored(p, gold, document["ignored"])]
+        total["problem.ignored"] += len(ignored)
         records.append({
             "doc": doc,
             "missed": [g for j, g in enumerate(gold) if j not in matched_gold],
-            "extra": [p for i, p in enumerate(predicted) if i not in matched_pred],
+            "extra": [p for p in extra if p not in ignored],
+            "ignored": ignored,
             "status_wrong": [
                 {"name": predicted[i]["name"], "predicted": predicted[i]["status"], "gold": gold[j]["status"]}
                 for i, j in pairs if predicted[i]["status"] != gold[j]["status"]
@@ -136,6 +158,9 @@ def main() -> None:
     print(f"文档数 {len(records)}，失败 {total['failed']}")
     for c in sorted(set(CATEGORIES.values())):
         print(f"{c}: 准确率 {ratio(c + '.hit', c + '.pred')}，召回率 {ratio(c + '.hit', c + '.gold')}")
+    total["problem.pred_adjusted"] = total["problem.pred"] - total["problem.ignored"]
+    print(f"problem 排除检查/化验 {total['problem.ignored']} 条后: "
+          f"准确率 {ratio('problem.hit', 'problem.pred_adjusted')}")
     print(f"状态正确率（仅匹配上的条目） {ratio('status.hit', 'status.pairs')}")
     print(f"否认识别（仅匹配上的条目）: 准确率 {ratio('neg.hit', 'neg.pred')}，"
           f"召回率 {ratio('neg.hit', 'neg.gold')}")

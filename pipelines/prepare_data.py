@@ -21,8 +21,10 @@ CATEGORIES = {
     "Medication": "medication",
     "Sign_symptom": "problem",
 }
-# 参与计分的标签；其他标签有问题只警告
-SCORED_LABELS = {*CATEGORIES, "History", "Family_history"}
+# 检查和化验：数据集有标注，但不属于诊断或异常，抽到时不算对也不算错
+IGNORED_LABELS = {"Diagnostic_procedure": "tests", "Lab_value": "values"}
+# 影响指标的标签；其他标签有问题只警告
+SCORED_LABELS = {*CATEGORIES, *IGNORED_LABELS, "History", "Family_history"}
 
 
 # ---------- 读取 ----------
@@ -131,6 +133,15 @@ def load_gold(ann: str) -> list:
     return gold
 
 
+def load_ignored(ann: str) -> dict:
+    """返回 {"tests": 检查项目, "values": 结果值}，各自去重。"""
+    spans, _, _ = parse_ann(ann)
+    return {
+        kind: list(dict.fromkeys(text for name, _, text in spans.values() if name == label))
+        for label, kind in IGNORED_LABELS.items()
+    }
+
+
 def split_ids(ids) -> dict:
     """固定划分。改动这里会让新旧评测结果无法比较。"""
     ids = sorted(ids)
@@ -171,7 +182,8 @@ def prepare(source: Path, output: Path) -> dict:
     for name, ids in split_ids(documents).items():
         records = [
             {"id": doc, "source": "maccrobat", "lang": "en",
-             "text": documents[doc][0], "gold": load_gold(documents[doc][1])}
+             "text": documents[doc][0], "gold": load_gold(documents[doc][1]),
+             "ignored": load_ignored(documents[doc][1])}
             for doc in ids
         ]
         write_jsonl(output / f"{name}.jsonl", records)
