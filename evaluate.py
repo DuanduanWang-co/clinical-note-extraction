@@ -3,15 +3,17 @@ import argparse
 import json
 import sys
 from collections import Counter
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
 from app.core.config import load_settings
-from app.core.prompts import load_prompt
+from app.core.prompts import load_prompt, load_prompts
+from app.providers.base import ProviderError
 from app.providers.deepseek import DeepSeekProvider
 from app.schema import Item
 from app.services.verification import contains, normalize
-from app.workflows.extraction import ExtractionResult, check, run
+from app.workflows.extraction import CheckedItem, ExtractionResult, check, refine, run
 from pipelines.prepare_data import CATEGORIES, PROCESSED, SPLIT_SIZES
 
 OUTPUT = Path("outputs")
@@ -83,24 +85,55 @@ def match(gold: list, predicted: list) -> list:
 
 
 @cache
-def get_provider() -> DeepSeekProvider:
-    """缓存全部命中时不会走到这里，所以离线重算指标不需要 API key。"""
+def get_provider(offline: bool) -> DeepSeekProvider:
+    """只有缓存没命中才会走到这里。"""
+    if offline:
+        raise ProviderError("没有缓存，离线模式不调用模型")
     return DeepSeekProvider(load_settings())
 
 
-def predict(doc: str, note: str, version: str, fresh: bool) -> ExtractionResult:
+def predict(doc: str, note: str, version: str, fresh: bool, offline: bool = False) -> ExtractionResult:
     """运行抽取流程并缓存模型结果；依据核查不缓存，每次重新计算。"""
     path = OUTPUT / "cache" / f"{version}_{doc}.json"
     if path.exists() and not fresh:
         data = json.loads(path.read_text(encoding="utf-8"))
         return ExtractionResult(check([Item(**i) for i in data["items"]], note), *data["usage"])
 
-    result = run(get_provider(), note, load_prompt(PROMPTS[version]))
+    result = run(get_provider(offline), note, load_prompt(PROMPTS[version]))
     data = {"items": [checked.item.model_dump() for checked in result.items],
             "usage": [result.prompt_tokens, result.completion_tokens]}
+    save(path, data)
+    return result
+
+
+def predict_agent(doc: str, note: str, version: str, fresh: bool, offline: bool = False) -> ExtractionResult:
+    """在单次抽取的缓存上继续补漏和修正，两种流程的差别就只来自后续步骤。"""
+    path = OUTPUT / "cache" / f"{version}-agent_{doc}.json"
+    if path.exists() and not fresh:
+        data = json.loads(path.read_text(encoding="utf-8"))
+
+        def restore(rows: list) -> list:
+            return [replace(check([Item(**row["item"])], note, row["origin"])[0], revised=row["revised"])
+                    for row in rows]
+
+        return ExtractionResult(restore(data["items"]), *data["usage"], dropped=restore(data["dropped"]))
+
+    base = predict(doc, note, version, fresh, offline)
+    prompts = load_prompts(PROMPTS[version], "recall_en_v1", "revise_en_v1")
+    result = refine(get_provider(offline), note, base, prompts)
+
+    def dump(rows: list[CheckedItem]) -> list:
+        return [{"item": c.item.model_dump(), "origin": c.origin, "revised": c.revised} for c in rows]
+
+    if not result.notices:  # 中途失败的结果不缓存，下次重跑
+        save(path, {"items": dump(result.items), "dropped": dump(result.dropped),
+                    "usage": [result.prompt_tokens, result.completion_tokens, result.calls]})
+    return result
+
+
+def save(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    return result
 
 
 def main() -> None:
@@ -110,7 +143,10 @@ def main() -> None:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--prompt", choices=list(PROMPTS), default="v2")
     parser.add_argument("--fresh", action="store_true", help="忽略缓存，重新调用模型")
+    parser.add_argument("--agent", action="store_true", help="启用补漏、修正和转人工")
+    parser.add_argument("--offline", action="store_true", help="只用缓存，保证不产生费用")
     args = parser.parse_args()
+    run_one = predict_agent if args.agent else predict
 
     documents = load_records(args.split)[: args.limit]
     OUTPUT.mkdir(exist_ok=True)
@@ -120,15 +156,16 @@ def main() -> None:
         doc, note, gold = document["id"], document["text"], dedupe(document["gold"])
         print(f"处理 {doc} ...", flush=True)
         try:
-            result = predict(doc, note, args.prompt, args.fresh)
+            result = run_one(doc, note, args.prompt, args.fresh, args.offline)
         except Exception as error:
             print(f"{doc} 失败：{error}")
             total["failed"] += 1
             continue
 
-        items = [checked.item for checked in result.items]
         predicted = dedupe([
-            {**i.model_dump(), "category": PREDICTED[i.category]} for i in items if i.category in PREDICTED
+            {**checked.item.model_dump(), "category": PREDICTED[checked.item.category],
+             **({"origin": checked.origin, "review": checked.needs_review} if args.agent else {})}
+            for checked in result.items if checked.item.category in PREDICTED
         ])
         pairs = match(gold, predicted)
         for category in sorted(set(CATEGORIES.values())):
@@ -143,16 +180,31 @@ def main() -> None:
             total["neg.gold"] += is_neg_gold
             total["neg.pred"] += is_neg_pred
             total["neg.hit"] += is_neg_gold and is_neg_pred
-        total["items"] += len(items)
+        total["items"] += len(result.items)
         total["not_found"] += sum(checked.verdict == "not_found" for checked in result.items)
         total["prompt_tokens"] += result.prompt_tokens
         total["completion_tokens"] += result.completion_tokens
+
+        total["calls"] += result.calls
+        total["dropped"] += len(result.dropped)
+        total["incomplete"] += bool(result.notices)
 
         matched_pred = {i for i, _ in pairs}
         matched_gold = {j for _, j in pairs}
         extra = [p for i, p in enumerate(predicted) if i not in matched_pred]
         ignored = [p for p in extra if is_ignored(p, gold, document["ignored"])]
         total["problem.ignored"] += len(ignored)
+        if args.agent:
+            # 检查/化验不算对也不算错，不参与下面的比例
+            for i, p in enumerate(predicted):
+                if p in ignored:
+                    continue
+                groups = ["review" if p["review"] else "passed"]
+                if p["origin"] == "recall":
+                    groups.append("recall")
+                for group in groups:
+                    total[f"{group}.pred"] += 1
+                    total[f"{group}.hit"] += i in matched_pred
         records.append({
             "doc": doc,
             "missed": [g for j, g in enumerate(gold) if j not in matched_gold],
@@ -177,9 +229,15 @@ def main() -> None:
     print(f"否认识别（仅匹配上的条目）: 准确率 {ratio('neg.hit', 'neg.pred')}，"
           f"召回率 {ratio('neg.hit', 'neg.gold')}")
     print(f"无依据比例 {ratio('not_found', 'items')}")
+    if args.agent:
+        print(f"自动通过的条目：准确率 {ratio('passed.hit', 'passed.pred')}")
+        print(f"转人工的条目：准确率 {ratio('review.hit', 'review.pred')}")
+        print(f"补漏新增的条目：准确率 {ratio('recall.hit', 'recall.pred')}")
+        print(f"删除 {total['dropped']} 条，流程未完成 {total['incomplete']} 篇，"
+              f"调用模型 {total['calls']} 次")
     print(f"token 用量：输入 {total['prompt_tokens']}，输出 {total['completion_tokens']}")
 
-    report = OUTPUT / f"{args.split}_{args.prompt}_errors.json"
+    report = OUTPUT / f"{args.split}_{args.prompt}{'-agent' if args.agent else ''}_errors.json"
     report.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"错误明细：{report}")
 

@@ -3,7 +3,7 @@ from app.providers.base import Completion, ProviderError
 
 
 class FakeProvider:
-    def __init__(self, *replies: str):
+    def __init__(self, *replies: str | Completion | Exception):
         self.replies = list(replies)
         self.calls: list[tuple[str, str]] = []
 
@@ -11,4 +11,9 @@ class FakeProvider:
         self.calls.append((system, user))
         if not self.replies:
             raise ProviderError("假模型没有更多预设回复")
-        return Completion(self.replies.pop(0), prompt_tokens=1, completion_tokens=1)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, Completion):
+            return reply
+        return Completion(reply, prompt_tokens=1, completion_tokens=1)

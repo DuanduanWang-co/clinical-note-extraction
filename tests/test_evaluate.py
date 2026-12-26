@@ -1,3 +1,10 @@
+import json
+
+import pytest
+
+import evaluate
+from app.providers.base import ProviderError
+from app.providers.fake import FakeProvider
 from evaluate import dedupe, is_ignored, match, term
 
 
@@ -40,3 +47,31 @@ def test_generic_lab_value_needs_exact_name():
     ignored = {"tests": [], "values": ["enlarged", "round nuclei"]}
     assert not is_ignored(item("enlarged appendix"), [], ignored)
     assert is_ignored(item("round nuclei"), [], ignored)
+
+
+EMPTY = '{"items": []}'
+FOUND = json.dumps({"items": [
+    {"category": "medication", "name": "aspirin", "status": "present", "evidence": "took aspirin"}]})
+
+
+def test_agent_result_survives_cache(tmp_path, monkeypatch):
+    provider = FakeProvider(EMPTY, FOUND)
+    monkeypatch.setattr(evaluate, "OUTPUT", tmp_path)
+    monkeypatch.setattr(evaluate, "get_provider", lambda offline: provider)
+    first = evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False)
+    again = evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False)
+    assert first == again and first.items[0].origin == "recall"
+    assert len(provider.calls) == 2
+
+
+def test_incomplete_result_is_not_cached(tmp_path, monkeypatch):
+    provider = FakeProvider(EMPTY, ProviderError("断网"))
+    monkeypatch.setattr(evaluate, "OUTPUT", tmp_path)
+    monkeypatch.setattr(evaluate, "get_provider", lambda offline: provider)
+    assert evaluate.predict_agent("1", "note", "v2", fresh=False).notices
+    assert not list(tmp_path.rglob("*agent*"))
+
+
+def test_offline_never_builds_a_provider():
+    with pytest.raises(ProviderError):
+        evaluate.get_provider(offline=True)

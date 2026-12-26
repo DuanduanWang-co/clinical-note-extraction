@@ -1,13 +1,13 @@
 import json
 
 import pytest
-from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.prompts import load_prompt
-from app.providers.base import ProviderError
+from app.providers.base import Completion, ProviderError
 from app.providers.deepseek import DeepSeekProvider
 from app.providers.fake import FakeProvider
+from app.services.extraction import InvalidOutput
 from app.workflows.extraction import run
 
 NOTE = "过敏史：青霉素过敏。"
@@ -28,9 +28,26 @@ def test_run_checks_every_item():
     assert (result.prompt_tokens, result.completion_tokens) == (1, 1)
 
 
-def test_run_rejects_malformed_output():
-    with pytest.raises(ValidationError):
-        run(FakeProvider('{"items": [{"name": "x"}]}'), NOTE, "提示词")
+def test_format_error_is_retried_with_reason():
+    provider = FakeProvider('{"items": [{"name": "x"}]}', "", reply(("青霉素", "青霉素过敏")))
+    result = run(provider, NOTE, "提示词")
+    assert len(result.items) == 1 and result.calls == 3
+    assert result.completion_tokens == 3
+    assert "items.0.category" in provider.calls[1][1]
+
+
+def test_truncated_output_is_retried():
+    cut = Completion(reply(("青霉素", "青霉素过敏")), truncated=True)
+    provider = FakeProvider(cut, reply())
+    assert run(provider, NOTE, "提示词").items == []
+    assert "cut off" in provider.calls[1][1]
+
+
+def test_gives_up_after_repeated_bad_output():
+    provider = FakeProvider("坏", "坏", "坏", reply())
+    with pytest.raises(InvalidOutput):
+        run(provider, NOTE, "提示词")
+    assert len(provider.calls) == 3
 
 
 def test_missing_api_key_is_reported():

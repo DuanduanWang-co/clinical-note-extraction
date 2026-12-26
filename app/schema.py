@@ -1,7 +1,7 @@
 """抽取结果的数据结构。"""
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 Category = Literal["diagnosis", "medication", "allergy", "abnormal_finding"]
 Status = Literal["present", "negated", "history", "family"]
@@ -23,3 +23,21 @@ class Item(BaseModel):
 
 class Extraction(BaseModel):
     items: list[Item]
+
+
+class Revision(BaseModel):
+    """模型对一条不合格条目的处理意见。类别和状态不允许在这一步改动。"""
+    id: int
+    action: Literal["fix", "keep", "drop"]
+    name: str | None = None
+    evidence: str | None = None
+
+    @model_validator(mode="after")
+    def fix_needs_content(self) -> Self:
+        if self.action == "fix" and not (self.name and self.evidence):
+            raise ValueError("fix requires both name and evidence")
+        return self
+
+
+class Revisions(BaseModel):
+    revisions: list[Revision]

@@ -14,6 +14,7 @@ class Settings:
     model: str = "deepseek-v4-flash"
     base_url: str = "https://api.deepseek.com"
     timeout_seconds: float = 400
+    max_retries: int = 2
 
 
 def load_settings() -> Settings:
