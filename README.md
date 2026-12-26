@@ -35,10 +35,14 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 把 MACCROBAT2020 解压到 `data/external/maccrobat/`（不入库），然后运行：
 
 ```powershell
+.venv\Scripts\python -m pipelines.prepare_data
 .venv\Scripts\python evaluate.py --split dev --limit 3
 ```
 
-会调用 DeepSeek 并产生费用；结果缓存在 `outputs/cache/`，加 `--fresh` 可忽略缓存。
+第一条在本地校验标注，并生成 `data/processed/` 下的 `dev.jsonl`、`test.jsonl` 和 `report.json`；
+发现错误时会列出原因，且不写入任何文件。
+
+第二条会调用 DeepSeek 并产生费用；结果缓存在 `outputs/cache/`，加 `--fresh` 可忽略缓存。
 开发集 20 篇用于调提示词，测试集 50 篇只用于最终验收。
 
 ## 进度
@@ -47,7 +51,8 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 - [x] 原文依据核查
 - [x] 评测脚本
 - [x] 阶段 0：依赖锁定、代码检查、CI
-- [ ] 阶段 1：评测基线（开发集目前只跑了 3/20 篇；中文评测集未建）
+- [x] 阶段 1a：评测数据的校验与准备
+- [ ] 阶段 1b：英文评测基线（开发集目前只跑了 3/20 篇；中文评测暂缓）
 - [ ] 阶段 2：分层重构
 - [ ] 阶段 3：核查、重抽、转人工的循环
 - [ ] 阶段 4：API、数据库、鉴权

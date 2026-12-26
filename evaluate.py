@@ -1,8 +1,6 @@
 """在 MACCROBAT 上评测。用法：python evaluate.py --limit 1"""
 import argparse
 import json
-import random
-import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -10,14 +8,9 @@ from pathlib import Path
 from app.extract import SYSTEM_PROMPT_EN, SYSTEM_PROMPT_EN_V2, extract_with_usage
 from app.schema import Item
 from app.verify import contains, normalize, verify
+from pipelines.prepare_data import CATEGORIES, PROCESSED, SPLIT_SIZES
 
-DATA = Path("data/external/maccrobat")
 OUTPUT = Path("outputs")
-CATEGORIES = {
-    "Disease_disorder": "problem",
-    "Medication": "medication",
-    "Sign_symptom": "problem",
-}
 # 数据集和模型对“疾病”“异常发现”的划分不一致，合并计分
 PREDICTED = {"diagnosis": "problem", "abnormal_finding": "problem", "medication": "medication"}
 PROMPTS = {"v1": SYSTEM_PROMPT_EN, "v2": SYSTEM_PROMPT_EN_V2}
@@ -40,46 +33,13 @@ def dedupe(items: list) -> list:
     return list({(i["category"], term(i["name"]), i["status"]): i for i in items}.values())
 
 
-def split(name: str) -> list:
-    """固定划分：20 篇开发集，50 篇测试集。"""
-    ids = sorted(p.stem for p in DATA.rglob("*.txt"))
-    random.Random(42).shuffle(ids)
-    return ids[:20] if name == "dev" else ids[20:70]
-
-
-def load_gold(ann: str) -> list:
-    """把 brat 标注转成 {category, name, status} 列表，按三者去重。"""
-    spans, events, negated = {}, {}, set()
-    for line in ann.splitlines():
-        parts = line.split("\t")
-        if line.startswith("T"):
-            label, *offsets = parts[1].replace(";", " ").split()
-            spans[parts[0]] = (label, int(offsets[0]), int(offsets[-1]), parts[2])
-        elif line.startswith("E"):
-            events[parts[0]] = re.split(r"[ :]", parts[1])[1]
-        elif line.startswith("A"):
-            fields = parts[1].split()
-            if fields[0] == "POLARITY" and fields[2] == "NEG":
-                negated.add(fields[1])
-    negated_spans = {events.get(target, target) for target in negated}
-
-    def inside(label: str, start: int, end: int) -> bool:
-        return any(name == label and s <= start and end <= e for name, s, e, _ in spans.values())
-
-    gold = []
-    for key, (label, begin, stop, text) in spans.items():
-        if label not in CATEGORIES:
-            continue
-        if key in negated_spans:
-            status = "negated"
-        elif inside("Family_history", begin, stop):
-            status = "family"
-        elif inside("History", begin, stop):
-            status = "history"
-        else:
-            status = "present"
-        gold.append({"category": CATEGORIES[label], "name": text, "status": status})
-    return dedupe(gold)
+def load_records(split: str) -> list:
+    """读取 pipelines.prepare_data 生成的评测数据。"""
+    path = PROCESSED / f"{split}.jsonl"
+    if not path.exists():
+        sys.exit(f"没有找到 {path}，请先运行 python -m pipelines.prepare_data")
+    with path.open(encoding="utf-8") as file:
+        return [json.loads(line) for line in file]
 
 
 def match(gold: list, predicted: list) -> list:
@@ -117,22 +77,19 @@ def predict(doc: str, note: str, version: str, fresh: bool):
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--split", choices=["dev", "test"], default="dev")
+    parser.add_argument("--split", choices=list(SPLIT_SIZES), default="dev")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--prompt", choices=list(PROMPTS), default="v2")
     parser.add_argument("--fresh", action="store_true", help="忽略缓存，重新调用模型")
     args = parser.parse_args()
 
-    ids = split(args.split)[: args.limit]
-    if not ids:
-        sys.exit("没有找到数据，请先把 MACCROBAT 解压到 data/external/maccrobat/")
+    documents = load_records(args.split)[: args.limit]
     OUTPUT.mkdir(exist_ok=True)
 
     total, records = Counter(), []
-    for doc in ids:
+    for document in documents:
+        doc, note, gold = document["id"], document["text"], dedupe(document["gold"])
         print(f"处理 {doc} ...", flush=True)
-        note = next(DATA.rglob(f"{doc}.txt")).read_text(encoding="utf-8")
-        gold = load_gold(next(DATA.rglob(f"{doc}.ann")).read_text(encoding="utf-8"))
         try:
             items, usage = predict(doc, note, args.prompt, args.fresh)
         except Exception as error:
