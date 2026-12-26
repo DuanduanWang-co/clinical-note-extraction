@@ -1,5 +1,5 @@
 from app.schema import Item
-from app.verify import verify
+from app.services.verification import verify
 
 NOTE = "过敏史：青霉素过敏。血压 158/96 mmHg。"
 

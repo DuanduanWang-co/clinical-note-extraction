@@ -3,17 +3,21 @@ import argparse
 import json
 import sys
 from collections import Counter
+from functools import cache
 from pathlib import Path
 
-from app.extract import SYSTEM_PROMPT_EN, SYSTEM_PROMPT_EN_V2, extract_with_usage
+from app.core.config import load_settings
+from app.core.prompts import load_prompt
+from app.providers.deepseek import DeepSeekProvider
 from app.schema import Item
-from app.verify import contains, normalize, verify
+from app.services.verification import contains, normalize
+from app.workflows.extraction import ExtractionResult, check, run
 from pipelines.prepare_data import CATEGORIES, PROCESSED, SPLIT_SIZES
 
 OUTPUT = Path("outputs")
 # 数据集和模型对“疾病”“异常发现”的划分不一致，合并计分
 PREDICTED = {"diagnosis": "problem", "abnormal_finding": "problem", "medication": "medication"}
-PROMPTS = {"v1": SYSTEM_PROMPT_EN, "v2": SYSTEM_PROMPT_EN_V2}
+PROMPTS = {"v1": "extraction_en_v1", "v2": "extraction_en_v2"}
 
 
 def term(name: str) -> str:
@@ -78,18 +82,25 @@ def match(gold: list, predicted: list) -> list:
     return pairs
 
 
-def predict(doc: str, note: str, version: str, fresh: bool):
-    """调用模型并缓存结果，返回 (条目列表, token 用量)。"""
-    cache = OUTPUT / "cache" / f"{version}_{doc}.json"
-    if cache.exists() and not fresh:
-        data = json.loads(cache.read_text(encoding="utf-8"))
-    else:
-        result, usage = extract_with_usage(note, PROMPTS[version])
-        data = {"items": [i.model_dump() for i in result.items],
-                "usage": [usage.prompt_tokens, usage.completion_tokens]}
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    return [Item(**i) for i in data["items"]], data["usage"]
+@cache
+def get_provider() -> DeepSeekProvider:
+    """缓存全部命中时不会走到这里，所以离线重算指标不需要 API key。"""
+    return DeepSeekProvider(load_settings())
+
+
+def predict(doc: str, note: str, version: str, fresh: bool) -> ExtractionResult:
+    """运行抽取流程并缓存模型结果；依据核查不缓存，每次重新计算。"""
+    path = OUTPUT / "cache" / f"{version}_{doc}.json"
+    if path.exists() and not fresh:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return ExtractionResult(check([Item(**i) for i in data["items"]], note), *data["usage"])
+
+    result = run(get_provider(), note, load_prompt(PROMPTS[version]))
+    data = {"items": [checked.item.model_dump() for checked in result.items],
+            "usage": [result.prompt_tokens, result.completion_tokens]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return result
 
 
 def main() -> None:
@@ -109,12 +120,13 @@ def main() -> None:
         doc, note, gold = document["id"], document["text"], dedupe(document["gold"])
         print(f"处理 {doc} ...", flush=True)
         try:
-            items, usage = predict(doc, note, args.prompt, args.fresh)
+            result = predict(doc, note, args.prompt, args.fresh)
         except Exception as error:
             print(f"{doc} 失败：{error}")
             total["failed"] += 1
             continue
 
+        items = [checked.item for checked in result.items]
         predicted = dedupe([
             {**i.model_dump(), "category": PREDICTED[i.category]} for i in items if i.category in PREDICTED
         ])
@@ -132,9 +144,9 @@ def main() -> None:
             total["neg.pred"] += is_neg_pred
             total["neg.hit"] += is_neg_gold and is_neg_pred
         total["items"] += len(items)
-        total["not_found"] += sum(verify(i, note) == "not_found" for i in items)
-        total["prompt_tokens"] += usage[0]
-        total["completion_tokens"] += usage[1]
+        total["not_found"] += sum(checked.verdict == "not_found" for checked in result.items)
+        total["prompt_tokens"] += result.prompt_tokens
+        total["completion_tokens"] += result.completion_tokens
 
         matched_pred = {i for i, _ in pairs}
         matched_gold = {j for _, j in pairs}

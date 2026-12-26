@@ -21,6 +21,21 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 .venv\Scripts\python main.py data/sample_note.txt
 ```
 
+## 代码结构
+
+```text
+main.py / evaluate.py    入口
+app/workflows/           流程：抽取 → 依据核查
+app/services/            业务逻辑：抽取、核查
+app/providers/           模型调用；只有这里能导入 openai（ruff 会检查）
+app/core/                配置和提示词读取
+app/schema.py            各层之间传递的数据格式
+configs/prompts/         提示词，文件名带版本号
+pipelines/               评测数据准备
+```
+
+已有版本的提示词不要改内容，要改就新建一个版本：评测缓存按版本号区分，改旧文件会读到过期结果。
+
 ## 检查
 
 ```powershell
@@ -66,7 +81,7 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 - [x] 阶段 0：依赖锁定、代码检查、CI
 - [x] 阶段 1a：评测数据的校验与准备
 - [x] 阶段 1b：英文评测基线（中文评测暂缓）
-- [ ] 阶段 2：分层重构
+- [x] 阶段 2：分层重构
 - [ ] 阶段 3：核查、重抽、转人工的循环
 - [ ] 阶段 4：API、数据库、鉴权
 - [ ] 阶段 5：复核界面

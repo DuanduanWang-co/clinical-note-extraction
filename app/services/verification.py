@@ -4,8 +4,11 @@
 """
 import re
 import unicodedata
+from typing import Literal
 
 from app.schema import Item
+
+Verdict = Literal["verified", "review", "not_found"]
 
 # 英文单词和数字按整体切分，其他字符（含汉字、标点）逐个切分
 TOKEN = re.compile(r"[a-z]+|\d+|[^\sa-z\d]")
@@ -23,8 +26,7 @@ def contains(text: str, part: str) -> bool:
     return bool(needle) and needle in normalize(text)
 
 
-def verify(item: Item, note: str) -> str:
-    """返回 verified / review / not_found。"""
+def verify(item: Item, note: str) -> Verdict:
     if not contains(note, item.evidence):
         return "not_found"   # 依据是编造或改写的
     if not contains(item.evidence, item.name):

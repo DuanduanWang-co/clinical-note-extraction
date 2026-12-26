@@ -4,10 +4,13 @@ target-version = "py311"
 extend-exclude = ["data", "outputs"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = ["E", "F", "I", "B", "UP", "TID251"]
 
 [tool.ruff.lint.per-file-ignores]
-"app/extract.py" = ["E501"]  # 提示词是长文本，换行会改变发给模型的内容
+"app/providers/deepseek.py" = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"openai".msg = "只有 app/providers/ 可以调用模型 SDK"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
