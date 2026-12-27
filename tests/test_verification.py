@@ -1,5 +1,5 @@
 from app.schema import Item
-from app.services.verification import verify
+from app.services.verification import lost_words, verify
 
 NOTE = "过敏史：青霉素过敏。血压 158/96 mmHg。"
 
@@ -31,3 +31,13 @@ def test_empty_evidence():
 def test_no_match_inside_english_word():
     note = "The patient denied painful urination."
     assert verify(make("pain", "painful urination"), note) == "review"
+
+
+def test_lost_words_ignores_order_and_fillers():
+    assert lost_words("right upper quadrant pain", "pain in the right upper quadrant") == []
+    assert lost_words("neuroendocrine tumor", "neuroendocrine (carcinoid) tumor") == []
+
+
+def test_lost_words_finds_dropped_meaning():
+    assert lost_words("impaired motor skills", "Motor skills") == ["impaired"]
+    assert lost_words("血压升高", "血压") == ["升", "高"]

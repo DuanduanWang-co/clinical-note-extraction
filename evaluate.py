@@ -4,7 +4,7 @@ import json
 import sys
 from collections import Counter
 from dataclasses import replace
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 
 from app.core.config import load_settings
@@ -19,7 +19,14 @@ from pipelines.prepare_data import CATEGORIES, PROCESSED, SPLIT_SIZES
 OUTPUT = Path("outputs")
 # 数据集和模型对“疾病”“异常发现”的划分不一致，合并计分
 PREDICTED = {"diagnosis": "problem", "abnormal_finding": "problem", "medication": "medication"}
+# 改动补漏、修正的提示词或流程后要换编号，否则会读到旧流程的缓存
+AGENT = "agent2"
 PROMPTS = {"v1": "extraction_en_v1", "v2": "extraction_en_v2"}
+
+
+def agent_version(recall: bool) -> str:
+    """带补漏和不带补漏的结果分开存放。"""
+    return AGENT if recall else f"{AGENT}-norecall"
 
 
 def term(name: str) -> str:
@@ -106,24 +113,27 @@ def predict(doc: str, note: str, version: str, fresh: bool, offline: bool = Fals
     return result
 
 
-def predict_agent(doc: str, note: str, version: str, fresh: bool, offline: bool = False) -> ExtractionResult:
-    """在单次抽取的缓存上继续补漏和修正，两种流程的差别就只来自后续步骤。"""
-    path = OUTPUT / "cache" / f"{version}-agent_{doc}.json"
+def predict_agent(doc: str, note: str, version: str, fresh: bool, offline: bool = False,
+                  recall: bool = False) -> ExtractionResult:
+    """在单次抽取的缓存上继续修正（和补漏），两种流程的差别就只来自后续步骤。"""
+    path = OUTPUT / "cache" / f"{version}-{agent_version(recall)}_{doc}.json"
     if path.exists() and not fresh:
         data = json.loads(path.read_text(encoding="utf-8"))
 
         def restore(rows: list) -> list:
-            return [replace(check([Item(**row["item"])], note, row["origin"])[0], revised=row["revised"])
-                    for row in rows]
+            checked = [check([Item(**row["item"])], note, row["origin"])[0] for row in rows]
+            return [replace(c, original_name=row["original_name"])
+                    for c, row in zip(checked, rows, strict=True)]
 
         return ExtractionResult(restore(data["items"]), *data["usage"], dropped=restore(data["dropped"]))
 
     base = predict(doc, note, version, fresh, offline)
-    prompts = load_prompts(PROMPTS[version], "recall_en_v1", "revise_en_v1")
-    result = refine(get_provider(offline), note, base, prompts)
+    prompts = load_prompts(PROMPTS[version], "recall_en_v2", "revise_en_v2")
+    result = refine(get_provider(offline), note, base, prompts, recall)
 
     def dump(rows: list[CheckedItem]) -> list:
-        return [{"item": c.item.model_dump(), "origin": c.origin, "revised": c.revised} for c in rows]
+        return [{"item": c.item.model_dump(), "origin": c.origin, "original_name": c.original_name}
+                for c in rows]
 
     if not result.notices:  # 中途失败的结果不缓存，下次重跑
         save(path, {"items": dump(result.items), "dropped": dump(result.dropped),
@@ -143,10 +153,13 @@ def main() -> None:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--prompt", choices=list(PROMPTS), default="v2")
     parser.add_argument("--fresh", action="store_true", help="忽略缓存，重新调用模型")
-    parser.add_argument("--agent", action="store_true", help="启用补漏、修正和转人工")
+    parser.add_argument("--agent", action="store_true", help="启用修正和转人工")
+    parser.add_argument("--recall", action="store_true", help="在 --agent 的基础上再启用补漏（默认关闭）")
     parser.add_argument("--offline", action="store_true", help="只用缓存，保证不产生费用")
     args = parser.parse_args()
-    run_one = predict_agent if args.agent else predict
+    if args.recall and not args.agent:
+        parser.error("--recall 需要和 --agent 一起使用")
+    run_one = partial(predict_agent, recall=args.recall) if args.agent else predict
 
     documents = load_records(args.split)[: args.limit]
     OUTPUT.mkdir(exist_ok=True)
@@ -164,7 +177,7 @@ def main() -> None:
 
         predicted = dedupe([
             {**checked.item.model_dump(), "category": PREDICTED[checked.item.category],
-             **({"origin": checked.origin, "review": checked.needs_review} if args.agent else {})}
+             **({"origin": checked.origin, "failed": checked.failed} if args.agent else {})}
             for checked in result.items if checked.item.category in PREDICTED
         ])
         pairs = match(gold, predicted)
@@ -199,12 +212,9 @@ def main() -> None:
             for i, p in enumerate(predicted):
                 if p in ignored:
                     continue
-                groups = ["review" if p["review"] else "passed"]
-                if p["origin"] == "recall":
-                    groups.append("recall")
-                for group in groups:
-                    total[f"{group}.pred"] += 1
-                    total[f"{group}.hit"] += i in matched_pred
+                group = "recall" if p["origin"] == "recall" else "failed" if p["failed"] else "passed"
+                total[f"{group}.pred"] += 1
+                total[f"{group}.hit"] += i in matched_pred
         records.append({
             "doc": doc,
             "missed": [g for j, g in enumerate(gold) if j not in matched_gold],
@@ -231,13 +241,15 @@ def main() -> None:
     print(f"无依据比例 {ratio('not_found', 'items')}")
     if args.agent:
         print(f"自动通过的条目：准确率 {ratio('passed.hit', 'passed.pred')}")
-        print(f"转人工的条目：准确率 {ratio('review.hit', 'review.pred')}")
-        print(f"补漏新增的条目：准确率 {ratio('recall.hit', 'recall.pred')}")
+        print(f"核查不合格、转人工：准确率 {ratio('failed.hit', 'failed.pred')}")
+        if args.recall:
+            print(f"补漏新增、转人工：准确率 {ratio('recall.hit', 'recall.pred')}")
         print(f"删除 {total['dropped']} 条，流程未完成 {total['incomplete']} 篇，"
               f"调用模型 {total['calls']} 次")
     print(f"token 用量：输入 {total['prompt_tokens']}，输出 {total['completion_tokens']}")
 
-    report = OUTPUT / f"{args.split}_{args.prompt}{'-agent' if args.agent else ''}_errors.json"
+    suffix = f"-{agent_version(args.recall)}" if args.agent else ""
+    report = OUTPUT / f"{args.split}_{args.prompt}{suffix}_errors.json"
     report.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"错误明细：{report}")
 

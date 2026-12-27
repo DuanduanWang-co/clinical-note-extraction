@@ -8,6 +8,8 @@ from typing import Literal
 
 from app.schema import Item
 
+# 丢掉也不改变意思的虚词
+FILLERS = set("a an and at by for from in of on or the to with 的".split())
 Verdict = Literal["verified", "review", "not_found"]
 
 # 英文单词和数字按整体切分，其他字符（含汉字、标点）逐个切分
@@ -24,6 +26,13 @@ def contains(text: str, part: str) -> bool:
     """part 是否作为完整片段出现在 text 中（不会匹配到单词内部）。"""
     needle = normalize(part)
     return bool(needle) and needle in normalize(text)
+
+
+def lost_words(old: str, new: str) -> list[str]:
+    """改名后丢失的实义词，例如 dilated pupils → pupils 丢了 dilated。"""
+    remaining = set(normalize(new).split())
+    return [word for word in normalize(old).split()
+            if word.isalnum() and word not in FILLERS and word not in remaining]
 
 
 def verify(item: Item, note: str) -> Verdict:

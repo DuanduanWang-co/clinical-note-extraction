@@ -1,7 +1,10 @@
 """抽取流程，main.py 和 evaluate.py 共用。
 
 run     单次：抽取 → 依据核查
-refine  在已有结果上：补漏一次 → 核查 → 只重问不合格的条目（最多两轮）→ 仍不合格的转人工
+refine  在已有结果上：只重问核查不合格的条目（最多两轮）→ 仍不合格的转人工
+
+补漏（修正前再问一次有没有遗漏）默认关闭，用 recall=True 打开：开发集上补出的条目
+只有不到一半是对的，用药召回率没有提升。打开时，补漏得到的条目一律转人工。
 """
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -10,7 +13,7 @@ from app.core.prompts import Prompts
 from app.providers.base import Meter, Provider, ProviderError
 from app.schema import Item
 from app.services.extraction import extract, find_missed, revise
-from app.services.verification import Verdict, normalize, verify
+from app.services.verification import Verdict, lost_words, normalize, verify
 
 Origin = Literal["extract", "recall"]
 MAX_REVISIONS = 2
@@ -25,11 +28,15 @@ class CheckedItem:
     item: Item
     verdict: Verdict
     origin: Origin = "extract"
-    revised: bool = False
+    original_name: str | None = None  # 修正前的名称，没修正过则为 None
+
+    @property
+    def failed(self) -> bool:
+        return self.verdict != "verified"
 
     @property
     def needs_review(self) -> bool:
-        return self.verdict != "verified"
+        return self.failed or self.origin == "recall"
 
 
 @dataclass(frozen=True)
@@ -66,23 +73,26 @@ def run(provider: Provider, note: str, prompt: str) -> ExtractionResult:
     return ExtractionResult(check(items, note), meter.prompt_tokens, meter.completion_tokens, meter.calls)
 
 
-def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Prompts) -> ExtractionResult:
+def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Prompts,
+           recall: bool = False) -> ExtractionResult:
     """后续步骤失败时保留已有结果并写入 notices，不会让整篇作废。"""
     meter = Meter(provider)
     items, dropped, notices = list(base.items), list(base.dropped), list(base.notices)
 
-    try:
-        known = [checked.item for checked in items]
-        items += check(find_missed(meter, note, known, prompts.extract, prompts.recall), note, "recall")
-    except ProviderError as error:
-        notices.append(f"补漏未完成：{error}")
+    if recall:
+        try:
+            known = [checked.item for checked in items]
+            items += check(find_missed(meter, note, known, prompts.extract, prompts.recall), note, "recall")
+        except ProviderError as error:
+            notices.append(f"补漏未完成：{error}")
     items = unique(items)
 
     confirmed: set[int] = set()  # 模型坚持原样的条目，不再重问，直接转人工
     current = dict(enumerate(items))
+    rejected: dict[int, str] = {}  # 被拒绝的修正及原因，下一轮告诉模型
     for _ in range(MAX_REVISIONS):
-        problems = {key: (checked.item, PROBLEMS[checked.verdict])
-                    for key, checked in current.items() if checked.needs_review and key not in confirmed}
+        problems = {key: (checked.item, PROBLEMS[checked.verdict] + rejected.get(key, ""))
+                    for key, checked in current.items() if checked.failed and key not in confirmed}
         if not problems:
             break
         try:
@@ -92,9 +102,13 @@ def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Promp
             break
         for key, revision in revisions.items():
             checked = current[key]
-            if revision.action == "fix":
+            lost = lost_words(checked.item.name, revision.name or "") if revision.action == "fix" else []
+            if lost:
+                rejected[key] = f"; your last fix was rejected because it lost: {', '.join(lost)}"
+            elif revision.action == "fix":
                 item = checked.item.model_copy(update={"name": revision.name, "evidence": revision.evidence})
-                current[key] = replace(checked, item=item, verdict=verify(item, note), revised=True)
+                current[key] = replace(checked, item=item, verdict=verify(item, note),
+                                       original_name=checked.original_name or checked.item.name)
             elif revision.action == "drop" and checked.verdict == "not_found":
                 dropped.append(current.pop(key))
             else:
@@ -110,5 +124,5 @@ def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Promp
     )
 
 
-def run_agent(provider: Provider, note: str, prompts: Prompts) -> ExtractionResult:
-    return refine(provider, note, run(provider, note, prompts.extract), prompts)
+def run_agent(provider: Provider, note: str, prompts: Prompts, recall: bool = False) -> ExtractionResult:
+    return refine(provider, note, run(provider, note, prompts.extract), prompts, recall)

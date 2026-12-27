@@ -58,17 +58,25 @@ def test_agent_result_survives_cache(tmp_path, monkeypatch):
     provider = FakeProvider(EMPTY, FOUND)
     monkeypatch.setattr(evaluate, "OUTPUT", tmp_path)
     monkeypatch.setattr(evaluate, "get_provider", lambda offline: provider)
-    first = evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False)
-    again = evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False)
+    first = evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False, recall=True)
+    again = evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False, recall=True)
     assert first == again and first.items[0].origin == "recall"
     assert len(provider.calls) == 2
+
+
+def test_recall_and_default_do_not_share_cache(tmp_path, monkeypatch):
+    provider = FakeProvider(EMPTY, FOUND)
+    monkeypatch.setattr(evaluate, "OUTPUT", tmp_path)
+    monkeypatch.setattr(evaluate, "get_provider", lambda offline: provider)
+    evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False, recall=True)
+    assert evaluate.predict_agent("1", "He took aspirin.", "v2", fresh=False).items == []
 
 
 def test_incomplete_result_is_not_cached(tmp_path, monkeypatch):
     provider = FakeProvider(EMPTY, ProviderError("断网"))
     monkeypatch.setattr(evaluate, "OUTPUT", tmp_path)
     monkeypatch.setattr(evaluate, "get_provider", lambda offline: provider)
-    assert evaluate.predict_agent("1", "note", "v2", fresh=False).notices
+    assert evaluate.predict_agent("1", "note", "v2", fresh=False, recall=True).notices
     assert not list(tmp_path.rglob("*agent*"))
 
 
