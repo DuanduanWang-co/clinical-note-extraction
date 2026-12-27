@@ -16,6 +16,8 @@ class Completion:
 
 
 class Provider(Protocol):
+    model: str  # 模型名称，和结果一起保存
+
     def complete(self, system: str, user: str) -> Completion:
         """返回模型输出的 JSON 文本。"""
         ...
@@ -26,6 +28,7 @@ class Meter:
 
     def __init__(self, provider: Provider):
         self.provider = provider
+        self.model = provider.model
         self.calls = self.prompt_tokens = self.completion_tokens = 0
 
     def complete(self, system: str, user: str) -> Completion:

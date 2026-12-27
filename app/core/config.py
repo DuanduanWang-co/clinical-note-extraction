@@ -15,6 +15,7 @@ class Settings:
     base_url: str = "https://api.deepseek.com"
     timeout_seconds: float = 400
     max_retries: int = 2
+    database_path: Path = ROOT / "data" / "app.db"
 
 
 def load_settings() -> Settings:
@@ -22,4 +23,6 @@ def load_settings() -> Settings:
     return Settings(
         api_key=os.getenv("DEEPSEEK_API_KEY", ""),
         model=os.getenv("DEEPSEEK_MODEL") or Settings.model,
+        # 相对路径以项目根目录为准
+        database_path=ROOT / (os.getenv("DATABASE_PATH") or Settings.database_path),
     )

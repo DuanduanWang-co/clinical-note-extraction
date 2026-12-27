@@ -3,6 +3,8 @@ from app.providers.base import Completion, ProviderError
 
 
 class FakeProvider:
+    model = "fake"
+
     def __init__(self, *replies: str | Completion | Exception):
         self.replies = list(replies)
         self.calls: list[tuple[str, str]] = []

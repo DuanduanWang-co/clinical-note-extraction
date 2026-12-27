@@ -4,8 +4,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.repositories.store import Job, JobStatus
 from app.schema import Category, Status
-from app.services.jobs import Job, JobStatus
 from app.services.verification import Verdict
 from app.workflows.extraction import CheckedItem, ExtractionResult, Origin
 
@@ -64,11 +64,15 @@ class JobOut(BaseModel):
     id: str
     status: JobStatus
     created_at: datetime
+    started_at: datetime | None
     finished_at: datetime | None
+    model: str | None
+    prompts: dict[str, str] | None
     error: str | None
     result: ResultOut | None
 
     @classmethod
     def build(cls, job: Job) -> Self:
-        return cls(id=job.id, status=job.status, created_at=job.created_at, finished_at=job.finished_at,
-                   error=job.error, result=ResultOut.build(job.result) if job.result else None)
+        return cls(id=job.id, status=job.status, created_at=job.created_at, started_at=job.started_at,
+                   finished_at=job.finished_at, model=job.model, prompts=job.prompts, error=job.error,
+                   result=ResultOut.build(job.result) if job.result else None)

@@ -7,3 +7,4 @@ __pycache__/
 outputs/
 data/external/
 data/processed/
+data/*.db*
