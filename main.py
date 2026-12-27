@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from app.core.config import load_settings
-from app.core.prompts import load_prompts
+from app.core.prompts import CURRENT, load_prompts
 from app.providers.deepseek import DeepSeekProvider
 from app.workflows.extraction import run_agent
 
@@ -20,7 +20,7 @@ def main() -> None:
     note = Path(args.path).read_text(encoding="utf-8")
 
     provider = DeepSeekProvider(load_settings())
-    prompts = load_prompts("extraction_zh_v1", "recall_zh_v2", "revise_zh_v2")
+    prompts = load_prompts(*CURRENT["zh"])
     result = run_agent(provider, note, prompts, args.recall)
     for checked in result.items:
         item = checked.item

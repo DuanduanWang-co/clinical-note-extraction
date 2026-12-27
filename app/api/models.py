@@ -1,0 +1,74 @@
+"""接口的请求和响应格式。与内部结构分开，内部重构不会影响调用方。"""
+from datetime import datetime
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schema import Category, Status
+from app.services.jobs import Job, JobStatus
+from app.services.verification import Verdict
+from app.workflows.extraction import CheckedItem, ExtractionResult, Origin
+
+MAX_NOTE_LENGTH = 20_000
+
+
+class ExtractionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(max_length=MAX_NOTE_LENGTH, description="病历原文，请勿提交真实患者数据")
+    language: Literal["zh", "en"] = Field(description="病历的语言，决定使用哪套提示词")
+
+    @field_validator("note")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("note must not be blank")
+        return value
+
+
+class ItemOut(BaseModel):
+    category: Category
+    name: str
+    detail: str
+    status: Status
+    evidence: str
+    verdict: Verdict
+    origin: Origin
+    original_name: str | None
+    needs_review: bool
+
+    @classmethod
+    def build(cls, checked: CheckedItem) -> Self:
+        return cls(**checked.item.model_dump(), verdict=checked.verdict, origin=checked.origin,
+                   original_name=checked.original_name, needs_review=checked.needs_review)
+
+
+class ResultOut(BaseModel):
+    needs_review: bool
+    items: list[ItemOut]
+    dropped: list[ItemOut]
+    notices: list[str]
+    calls: int
+    prompt_tokens: int
+    completion_tokens: int
+
+    @classmethod
+    def build(cls, result: ExtractionResult) -> Self:
+        return cls(needs_review=result.needs_review, notices=result.notices, calls=result.calls,
+                   items=[ItemOut.build(c) for c in result.items],
+                   dropped=[ItemOut.build(c) for c in result.dropped],
+                   prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens)
+
+
+class JobOut(BaseModel):
+    id: str
+    status: JobStatus
+    created_at: datetime
+    finished_at: datetime | None
+    error: str | None
+    result: ResultOut | None
+
+    @classmethod
+    def build(cls, job: Job) -> Self:
+        return cls(id=job.id, status=job.status, created_at=job.created_at, finished_at=job.finished_at,
+                   error=job.error, result=ResultOut.build(job.result) if job.result else None)

@@ -7,6 +7,11 @@ from dataclasses import dataclass
 from app.core.config import ROOT
 
 PROMPTS = ROOT / "configs" / "prompts"
+# 各语言当前使用的版本：抽取、补漏、修正
+CURRENT = {
+    "zh": ("extraction_zh_v1", "recall_zh_v2", "revise_zh_v2"),
+    "en": ("extraction_en_v2", "recall_en_v2", "revise_en_v2"),
+}
 
 
 @dataclass(frozen=True)

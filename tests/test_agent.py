@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from app.core.prompts import Prompts, load_prompts
+from app.core.prompts import CURRENT, Prompts, load_prompts
 from app.providers.base import ProviderError
 from app.providers.fake import FakeProvider
 from app.services.extraction import fill
@@ -131,10 +131,7 @@ def test_note_with_placeholder_text_is_untouched():
     assert fill("{items}|{note}", "原文 {items}", []) == "[]|原文 {items}"
 
 
-@pytest.mark.parametrize("names", [
-    ("extraction_zh_v1", "recall_zh_v2", "revise_zh_v2"),
-    ("extraction_en_v2", "recall_en_v2", "revise_en_v2"),
-])
+@pytest.mark.parametrize("names", CURRENT.values())
 def test_templates_have_placeholders(names):
     prompts = load_prompts(*names)
     for template in (prompts.recall, prompts.revise):

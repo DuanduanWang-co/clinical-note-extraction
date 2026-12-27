@@ -21,12 +21,32 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 .venv\Scripts\python main.py data/sample_note.txt
 ```
 
+## API
+
+```powershell
+.venv\Scripts\python -m uvicorn app.api.main:create_app --factory
+```
+
+启动后打开 <http://127.0.0.1:8000/docs> 查看和试用接口。提交病历会调用 DeepSeek 并产生费用。
+
+| 接口 | 作用 |
+|---|---|
+| `POST /v1/extractions` | 提交 `{"note": "病历原文", "language": "zh"}`（或 `"en"`），返回 202 和编号 |
+| `GET /v1/extractions/{id}` | 查询状态：`queued`、`running`、`succeeded`、`failed`；完成后包含结果 |
+| `GET /health` | 服务是否在运行 |
+
+- 同时处理 2 篇，最多排队 20 篇，超出时返回 503。病历最长 20,000 字符。
+- **还没有鉴权，只能在本机使用**，不要加 `--host` 对外开放。
+- **任务和结果只在内存里**，服务重启就会丢失，只保留最近完成的 200 条；接入数据库后解决。
+  因此也只能用一个进程运行，不要加 `--workers`。
+
 ## 代码结构
 
 ```text
 main.py / evaluate.py    入口
+app/api/                 HTTP 接口：请求和响应格式、路由
 app/workflows/           流程：抽取 → 依据核查 → 修正 → 转人工（补漏可选）
-app/services/            业务逻辑：抽取、核查
+app/services/            业务逻辑：抽取、核查、后台任务
 app/providers/           模型调用；只有这里能导入 openai（ruff 会检查）
 app/core/                配置和提示词读取
 app/schema.py            各层之间传递的数据格式
@@ -112,6 +132,8 @@ pipelines/               评测数据准备
 - [x] 阶段 2：分层重构
 - [x] 阶段 3a：修正、转人工的流程，补漏可选
 - [x] 阶段 3b：在开发集上实测效果，补漏改为默认关闭
-- [ ] 阶段 4：API、数据库、鉴权
+- [x] 阶段 4a：API
+- [ ] 阶段 4b：数据库
+- [ ] 阶段 4c：鉴权
 - [ ] 阶段 5：复核界面
 - [ ] 阶段 6：部署与监控

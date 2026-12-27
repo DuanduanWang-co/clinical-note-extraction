@@ -1,5 +1,7 @@
 # Runtime dependencies. Exact versions are in constraints.txt
 -c constraints.txt
+fastapi>=0.115
 openai>=1.40
 pydantic>=2.7
 python-dotenv>=1.0
+uvicorn>=0.30
