@@ -63,6 +63,7 @@ class ResultOut(BaseModel):
 class JobOut(BaseModel):
     id: str
     status: JobStatus
+    submitted_by: str | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -73,6 +74,7 @@ class JobOut(BaseModel):
 
     @classmethod
     def build(cls, job: Job) -> Self:
-        return cls(id=job.id, status=job.status, created_at=job.created_at, started_at=job.started_at,
-                   finished_at=job.finished_at, model=job.model, prompts=job.prompts, error=job.error,
+        return cls(id=job.id, status=job.status, submitted_by=job.owner_name, created_at=job.created_at,
+                   started_at=job.started_at, finished_at=job.finished_at, model=job.model,
+                   prompts=job.prompts, error=job.error,
                    result=ResultOut.build(job.result) if job.result else None)

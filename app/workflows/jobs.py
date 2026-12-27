@@ -23,6 +23,7 @@ class Jobs:
         self.lock = Lock()
         self.queue: Queue[str] = Queue()
 
+        store.claim()
         # 上次没执行完的不自动重跑：可能已经付过费，由提交的人决定是否重新提交
         store.fail_running("服务中断，任务没有完成，请重新提交")
         for job_id in store.queued():
@@ -31,11 +32,11 @@ class Jobs:
             # 守护线程：停止服务时不必等一次可能长达几分钟的模型调用
             Thread(target=self._work, daemon=True).start()
 
-    def submit(self, note: str, language: str) -> Job:
+    def submit(self, note: str, language: str, owner_id: int) -> Job:
         with self.lock:  # 防止同时提交时超出上限
             if len(self.store.queued()) >= self.max_waiting:
                 raise QueueFull
-            job_id = self.store.add(note, language)
+            job_id = self.store.add(note, language, owner_id)
         job = self.store.get(job_id)
         self.queue.put(job_id)
         return job

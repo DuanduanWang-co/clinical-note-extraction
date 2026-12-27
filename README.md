@@ -23,11 +23,14 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 
 ## API
 
+先创建一个使用者（密钥只显示一次），再启动服务：
+
 ```powershell
+.venv\Scripts\python manage.py add 张三 --role user
 .venv\Scripts\python -m uvicorn app.api.main:create_app --factory
 ```
 
-启动后打开 <http://127.0.0.1:8000/docs> 查看和试用接口。提交病历会调用 DeepSeek 并产生费用。
+启动后打开 <http://127.0.0.1:8000/docs> 查看和试用接口：先点 Authorize 填入密钥。提交病历会调用 DeepSeek 并产生费用。
 
 | 接口 | 作用 |
 |---|---|
@@ -36,8 +39,22 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 | `GET /health` | 服务是否在运行 |
 
 - 同时处理 2 篇，最多排队 20 篇，超出时返回 503。病历最长 20,000 字符。
-- **还没有鉴权，只能在本机使用**，不要加 `--host` 对外开放。
+- **还没有 HTTPS，只能在本机使用**，不要加 `--host` 对外开放：密钥和病历会明文传输。
 - 每条结果都记录所用的模型和提示词版本。
+
+### 鉴权
+
+除 `/health` 和文档页外，每个请求都要带请求头 `Authorization: Bearer <密钥>`，否则返回 401。
+
+| 角色 | 权限 |
+|---|---|
+| `user`（默认） | 提交病历，查看自己提交的结果 |
+| `reviewer` | 提交病历，查看所有人的结果 |
+
+- 查询别人的结果和不存在的编号，都返回同样的 404。
+- `manage.py` 还有 `rotate`（换密钥，旧的失效；已停用的会重新启用）、`disable`（停用）和 `list`。
+  服务运行时也能用，立即生效。停用前已经提交的任务仍会执行。
+- 数据库只存密钥的哈希，丢了只能换新的。
 
 ### 数据库
 
@@ -45,18 +62,19 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 
 - 服务重启后结果仍在，排队中的任务会继续执行（会调用 DeepSeek）。
 - 重启时正在执行的任务标为失败，不自动重跑，避免重复付费；需要时重新提交。
-- 同一时间只能有一个程序打开数据库：不要加 `--workers`，查看或备份文件前先停止服务。
-- **病历以明文保存，且不会自动删除。** 停止服务后删除 `data/app.db` 即可清空。
+- 同一时间只能运行一个服务，重复启动会报错，也不要加 `--workers`。备份文件前先停止服务。
+- **病历以明文保存，且不会自动删除。** 停止服务后删除 `data/app.db` 即可清空（使用者也会一起删除）。
 - 要改表结构时，在 `app/repositories/store.py` 的 `MIGRATIONS` 末尾追加，启动时自动升级，已有数据保留。
 
 ## 代码结构
 
 ```text
 main.py / evaluate.py    入口
+manage.py                管理使用者和访问密钥
 app/api/                 HTTP 接口：请求和响应格式、路由
 app/workflows/           流程：抽取 → 依据核查 → 修正 → 转人工（补漏可选）；后台任务
 app/repositories/        数据库读写
-app/services/            业务逻辑：抽取、核查
+app/services/            业务逻辑：抽取、核查、密钥
 app/providers/           模型调用；只有这里能导入 openai（ruff 会检查）
 app/core/                配置和提示词读取
 app/schema.py            各层之间传递的数据格式
@@ -144,6 +162,6 @@ pipelines/               评测数据准备
 - [x] 阶段 3b：在开发集上实测效果，补漏改为默认关闭
 - [x] 阶段 4a：API
 - [x] 阶段 4b：数据库
-- [ ] 阶段 4c：鉴权
+- [x] 阶段 4c：鉴权
 - [ ] 阶段 5：复核界面
 - [ ] 阶段 6：部署与监控
