@@ -82,7 +82,7 @@ def test_submit_then_read_result(store):
     assert job["status"] == "succeeded" and job["error"] is None
     assert job["result"]["needs_review"] is False and job["result"]["calls"] == 1
     assert job["model"] == "fake"
-    assert job["prompts"] == {"extract": "extraction_en_v2", "revise": "revise_en_v2"}
+    assert job["prompts"] == {"extract": "extraction_en_v4", "revise": "revise_en_v2"}
     item = job["result"]["items"][0]
     assert (item["name"], item["verdict"], item["origin"]) == ("aspirin", "verified", "extract")
 

@@ -297,6 +297,25 @@ The second calls DeepSeek and costs money. Results are cached in `outputs/cache/
 pass), and `--recall` adds recall to it.
 The 20 dev documents are for tuning prompts; the 50 test documents are for final acceptance only.
 
+### Final acceptance (50 test documents, prompt v4, default workflow)
+
+Run once on 2026-12-29 with `deepseek-flash`, after the prompt had been chosen on the dev set. Do not tune against
+these documents.
+
+| Metric | Precision | Recall | F1 |
+|---|---|---|---|
+| Problems (diagnoses and findings) | 68.6% (842/1227) | 83.1% (842/1013) | 75.2% |
+| Problems, excluding tests and lab items | 83.1% (842/1013) | 83.1% (842/1013) | 83.1% |
+| Medications | 85.7% (216/252) | 86.1% (216/251) | 85.9% |
+| Negation, matched items only | 93.6% (160/171) | 97.6% (160/164) | 95.5% |
+| Suspected, matched diagnoses only | 37.5% (3/8) | 17.6% (3/17) | 24.0% |
+
+- Among matched items, status accuracy is 94.0% (994/1058). Every item kept had its evidence in the note.
+- **Most suspected diagnoses are still missed.** The 64% measured while improving the rule did not carry over, although 17
+  cases are few. Do not rely on `suspected` to find unconfirmed diagnoses.
+- Items that passed the checks were right 85.2% of the time, and items sent to review 39.5%.
+- All 50 documents finished, in 88 model calls.
+
 ### Baseline (20 dev documents, prompt v2)
 
 | Metric | Precision | Recall |
@@ -332,11 +351,11 @@ Two ways to mark them were tried:
 | Approach | Result |
 |---|---|
 | Prompt v3, where the model sets the status | Overall F1 fell from 82.0% to 79.6% on the dev set, so it is not used |
-| Rule on the evidence, with prompt v2 (used) | Does not change which items are extracted |
+| Rule on the evidence (used) | Does not change which items are extracted |
 
 - The dataset marks some diagnoses as `UNCERTAIN`. In the 130 documents outside the dev and test sets, the rule finds 36
   of 56 (64%); before it learned phrases such as "suggestive of" and lists of differential diagnoses, it found 17. This is
-  optimistic, because the same documents were used to improve it. The test set has not been used yet.
+  optimistic, because the same documents were used to improve it. On the test set it found 3 of 17.
 - It also marks 22 that the dataset does not. Nearly all of them are worded as doubtful in the text ("presumed",
   "possible"), and several of the 20 it misses are not, so these marks are only a rough guide.
 - It reads only the quoted evidence, so doubt expressed elsewhere in the note is missed. **A diagnosis shown as `present`
@@ -349,7 +368,19 @@ Two ways to mark them were tried:
 
 Of the 26 medications missed on the dev set, about half are brand names or abbreviations of a drug that was extracted, or
 words such as "the drug". The others are mostly drugs that were stopped or not given, treatments such as chemotherapy,
-and anaesthesia. Prompt v4 asks for these. **It has not been run yet and is not in use**; try it with `--prompt v4`.
+and anaesthesia. Prompt v4 asks for these and is now the default. Single pass on the 20 dev documents:
+
+| Metric | v2 | v4 |
+|---|---|---|
+| Medication recall | 76.6% | 87.4% |
+| Medication precision | 97.7% | 85.1% |
+| Medication F1 | 85.9% | 86.2% |
+| Problem F1, excluding tests and lab items | 80.5% | 80.1% |
+| Problem F1 | 73.0% | 71.2% |
+
+The rule set before the run was: use v4 if medication recall rises and problem F1 falls by no more than 1 point. It passes
+on the figure that excludes tests and lab items, which was also used to reject v3, but not on the other one (-1.8). v4
+finds more medications at the cost of more wrong ones, so overall it is a trade, not a clear gain.
 
 ## Progress
 

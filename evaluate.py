@@ -165,7 +165,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", choices=list(SPLIT_SIZES), default="dev")
     parser.add_argument("--limit", type=int)
-    parser.add_argument("--prompt", choices=list(PROMPTS), default="v2")
+    parser.add_argument("--prompt", choices=list(PROMPTS), default="v4")
     parser.add_argument("--fresh", action="store_true", help="ignore the cache and call the model again")
     parser.add_argument("--agent", action="store_true", help="enable revision and human review")
     parser.add_argument("--recall", action="store_true",
