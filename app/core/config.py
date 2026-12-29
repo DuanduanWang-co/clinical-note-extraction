@@ -55,6 +55,9 @@ class Settings:
     timeout_seconds: float = 400
     max_retries: int = 2
     database_path: Path = ROOT / "data" / "app.db"
+    # Per user and UTC day, for shared keys only: someone else pays for these
+    daily_notes: int = 50
+    daily_questions: int = 100
 
     def model(self, model_id: str) -> ModelConfig:
         return next(model for model in self.models if model.id == model_id)
@@ -78,4 +81,6 @@ def load_settings() -> Settings:
         models=tuple(m.with_key(os.getenv(m.key_env, "") if m.key_env else "") for m in models),
         # Relative paths are resolved against the project root
         database_path=ROOT / (os.getenv("DATABASE_PATH") or Settings.database_path),
+        daily_notes=int(os.getenv("DAILY_NOTES") or Settings.daily_notes),
+        daily_questions=int(os.getenv("DAILY_QUESTIONS") or Settings.daily_questions),
     )

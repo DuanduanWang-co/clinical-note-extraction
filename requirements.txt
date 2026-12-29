@@ -5,3 +5,4 @@ openai>=1.40
 pydantic>=2.7
 python-dotenv>=1.0
 uvicorn>=0.30
+prometheus-client>=0.20

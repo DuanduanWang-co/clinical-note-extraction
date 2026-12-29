@@ -1,0 +1,21 @@
+groups:
+  - name: clinical-notes
+    rules:
+      - alert: ServiceDown
+        expr: up{job="api"} == 0
+        for: 2m
+        annotations: {summary: The service does not answer}
+      - alert: Unhealthy
+        expr: app_healthy == 0
+        for: 1m
+        annotations: {summary: The database or the background workers do not work}
+      - alert: InternalErrors
+        expr: increase(app_internal_errors_total[10m]) > 0
+        annotations: {summary: Requests or jobs failed unexpectedly. Search the log for level error}
+      - alert: JobsFailing
+        expr: sum(increase(app_jobs_total{status="failed"}[30m])) >= 3
+        annotations: {summary: Several extractions failed. Check the provider, key and balance}
+      - alert: QueueLong
+        expr: app_jobs_waiting >= 15
+        for: 10m
+        annotations: {summary: New notes will soon be refused}

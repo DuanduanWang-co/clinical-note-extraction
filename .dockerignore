@@ -1,0 +1,8 @@
+# Allow only what the image needs, so keys, notes and databases can never end up in it
+*
+!app
+!configs
+!manage.py
+!requirements.txt
+!constraints.txt
+**/__pycache__

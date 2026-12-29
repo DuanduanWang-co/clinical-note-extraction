@@ -1,0 +1,74 @@
+# HTTPS proxy -> service, with automatic backups. Settings come from .env. Start with: docker compose up -d --build
+name: clinical-notes
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+
+services:
+  api:
+    <<: *hardened
+    build: .
+    image: clinical-notes
+    env_file: .env
+    environment:
+      DATABASE_PATH: data/app.db
+    tmpfs: [/tmp]
+    volumes: ["data:/app/data"]
+    stop_grace_period: 30s
+    # No ports: only the proxy can reach it
+
+  proxy:
+    <<: *hardened
+    image: caddy:2.11-alpine
+    depends_on:
+      api: {condition: service_healthy}
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+      HSTS_SECONDS: ${HSTS_SECONDS:-0}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:80:80"
+      - "${BIND_ADDRESS:-127.0.0.1}:443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxy-config:/config
+
+  backup:
+    <<: *hardened
+    image: clinical-notes
+    depends_on:
+      api: {condition: service_healthy}
+    command: ["python", "manage.py", "backup", "--folder", "/backups", "--every", "24", "--keep", "14"]
+    init: true  # stops at once
+    environment:
+      DATABASE_PATH: data/app.db
+    volumes: ["data:/app/data", "backups:/backups"]
+    healthcheck:  # unhealthy when the last good backup is more than 26 hours old
+      test: ["CMD-SHELL", "find /backups -name 'app-*Z.db' -mmin -1560 | grep -q ."]
+      interval: 5m
+      start_period: 1m
+      start_interval: 5s
+
+  prometheus:  # optional: docker compose --profile monitoring up -d
+    <<: *hardened
+    image: prom/prometheus:v3.17.0
+    profiles: [monitoring]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - metrics:/prometheus
+
+volumes:
+  data:
+  backups:
+  certificates:
+  proxy-config:
+  metrics:

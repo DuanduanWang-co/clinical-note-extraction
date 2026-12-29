@@ -1,0 +1,21 @@
+{
+	admin off
+	skip_install_trust
+	# Errors are logged with the request, whose headers can hold access keys and users' API keys
+	log {
+		format filter {
+			request>headers delete
+		}
+	}
+}
+
+# localhost gets a self-signed certificate, a public domain a trusted one, both automatically
+{$SITE_ADDRESS:localhost} {
+	encode
+	request_body {
+		max_size 1MB
+	}
+	header Strict-Transport-Security "max-age={$HSTS_SECONDS:0}"
+	respond /metrics 404
+	reverse_proxy api:8000
+}

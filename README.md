@@ -48,10 +48,12 @@ and enter the key. Submitting a note or asking a question calls DeepSeek and cos
 | `POST /v1/questions` | Ask across every note the caller can see |
 | `GET /v1/models` | Models to choose from |
 | `GET /v1/me` | Name and role of the key's owner |
-| `GET /health` | Whether the service is running |
+| `GET /health` | 200 if the database and background workers work, otherwise 503; does not check the model |
+| `GET /metrics` | Numbers for Prometheus; not reachable through the HTTPS proxy |
 
 - Two notes run at a time and up to 20 wait; beyond that the API returns 503. Notes are limited to 20,000 characters.
-- **There is no HTTPS yet, so use it locally only.** Do not expose it with `--host`: keys and notes travel in plain text.
+- **Started this way there is no HTTPS, so use it locally only.** Do not expose it with `--host`: keys and notes would
+  travel in plain text. To let others use it, see [Deployment](#deployment).
 - Every extraction records the model and prompt versions used.
 
 ### Models and API keys
@@ -141,7 +143,8 @@ patient does not have it.
 - Searching across notes finds only what was extracted, including items nobody has reviewed yet. Missed items are not
   found. The model chooses which names fit and which mean the same thing; the page shows them so you can check.
 - Ages, dates, doses and outcomes cannot be searched across notes; ask about one note instead.
-- Every question stands alone: there are no follow-up questions, and questions and answers are not stored.
+- Every question stands alone: there are no follow-up questions. Questions and answers are not stored, only who asked, when, and
+  the model and tokens used.
 - Up to 4 questions are answered at a time; beyond that the API returns 503. Questions are limited to 500 characters.
 - Tried once with DeepSeek on 10 questions about the dev documents, checked by hand against the notes: 5 about one note
   (2 of them unanswerable) and 5 across notes. All were right, after one fix: counting first treated "steroids",
@@ -154,26 +157,96 @@ Notes, progress, results and reviews are stored in the SQLite file `data/app.db`
 
 - Results survive a restart, and waiting jobs continue (this calls DeepSeek).
 - Jobs that were running are marked as failed and not rerun, to avoid paying twice. Submit them again if needed.
-- Only one service can run at a time; a second one fails to start. Do not use `--workers`. Stop the service before
-  backing up the file.
+- Only one service can run at a time; a second one fails to start. Do not use `--workers`.
+- Do not copy the file while the service runs; use [backups](#backups).
 - **Notes are stored in plain text and never deleted automatically.** To clear everything, including users, stop the
   service and delete `data/app.db`.
 - To change the schema, append to `MIGRATIONS` in `app/repositories/store.py`. Databases are upgraded at startup and
   other data is kept.
 
+## Deployment
+
+Needs Docker. Fill in `.env` first, then:
+
+```powershell
+docker compose up -d --build
+docker compose exec api python manage.py add alice --role reviewer
+```
+
+Open <https://localhost/>. The browser warns about the certificate, because no public authority can vouch for
+`localhost`. Every `manage.py` command works the same way, after `docker compose exec api`.
+
+| Part | Purpose |
+|---|---|
+| `proxy` (Caddy) | HTTPS, renews certificates by itself, refuses requests over 1 MB, hides `/metrics`. The only part others can reach |
+| `api` | The service. Not root, read-only except for the database |
+| `backup` | Backs up the database at start and every 24 hours, keeps 14 |
+| `prometheus` (optional) | Metrics and alerts; add `--profile monitoring` after `docker compose` |
+
+By default only this computer can connect. To open it to others, point a domain at the computer, allow ports 80 and 443,
+and set in `.env`:
+
+```text
+SITE_ADDRESS=notes.example.com
+BIND_ADDRESS=0.0.0.0
+HSTS_SECONDS=31536000
+```
+
+The Docker database is separate from `data/app.db`. `docker compose down` keeps it; `down -v` deletes it together with
+the backups. A public domain has not been tried yet, only `localhost`.
+
+### Limits
+
+When a shared key pays, each user can submit 50 notes and ask 100 questions per UTC day, then gets a 429. Change this
+with `DAILY_NOTES` and `DAILY_QUESTIONS`. Failed notes and questions count too, because they may have cost money. There is
+no limit with a user's own key. Set a spending limit at the provider as well: these limits count requests, not money.
+
+`manage.py usage --days 30` lists notes, questions and tokens per user. Failed ones are listed without their tokens.
+
+### Logs and alerts
+
+- `docker compose logs api` shows one JSON object per request and job: time, route, status, duration, user number, model
+  and tokens. **Notes, questions, answers and keys are never logged**, and unexpected errors only with type and place.
+- Every response has an `X-Request-ID`. Search the log for it to find what happened.
+- With the monitoring profile, <http://127.0.0.1:9090/alerts> shows alerts for: service down, database or workers broken,
+  internal errors, 3 failed extractions within 30 minutes, long queue. **Nobody is notified yet**; that needs an
+  Alertmanager with an email or chat account.
+- `docker compose ps` shows `backup` as unhealthy when the last good backup is more than 26 hours old.
+
+### Backups
+
+```powershell
+docker compose cp backup:/backups ./backups   # copy them out of Docker
+```
+
+Copy backups to another computer regularly: they are on the same disk as the database. They contain notes in plain
+text, so protect them equally. To restore one:
+
+```powershell
+docker compose stop api
+docker compose run --rm --no-deps backup python manage.py restore /backups/app-....db
+docker compose up -d
+```
+
+- The backup is checked first, and the current database is kept next to the new one as `app.db.before-restore-...`.
+- Users and keys return to their state at the time of the backup. **Disable again anyone you disabled since.**
+- Jobs that were waiting or running at that time are marked as failed, to avoid paying twice.
+- Without Docker, use `manage.py backup` (also while the service runs) and `manage.py restore <file>`.
+
 ## Code layout
 
 ```text
 main.py / evaluate.py    entry points
-manage.py                manage users and access keys
+manage.py                users, keys, usage, backups
+compose.yaml, Dockerfile, deploy/   deployment
 app/api/                 HTTP API: request and response formats, routes
 app/web/                 review pages (plain HTML, CSS and JavaScript, no build step)
 app/workflows/           extract -> check evidence -> revise -> human review (recall optional); background jobs;
                          questions
-app/repositories/        database access
+app/repositories/        database access and backups
 app/services/            extraction, evidence checks, suspected diagnoses, answers and searches, keys
 app/providers/           model calls; the only place that may import openai (enforced by ruff)
-app/core/                settings and prompt loading
+app/core/                settings, prompt loading, logs and metrics
 configs/models.json      models besides DeepSeek
 app/schema.py            data passed between layers
 configs/prompts/         prompts, with the version in the file name
@@ -205,7 +278,7 @@ results so far are kept with a notice.
 .venv\Scripts\python -m pytest
 ```
 
-Neither needs an API key. CI runs both after a push to GitHub.
+Neither needs an API key. CI runs both and builds the image after a push to GitHub.
 
 ## Evaluation
 
@@ -289,4 +362,4 @@ Two ways to mark them were tried:
 - [x] Stage 5: review interface
 - [x] Questions about one note and across notes
 - [x] Choice of model and own API keys; other providers not yet run with a real key
-- [ ] Stage 6: deployment and monitoring
+- [x] Stage 6: deployment, limits, monitoring and backups; tried on localhost only

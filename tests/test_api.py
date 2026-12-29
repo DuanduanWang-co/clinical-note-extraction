@@ -118,11 +118,11 @@ def test_model_failure_is_reported(store):
     assert (job["status"], job["error"], job["result"]) == ("failed", "DeepSeek call failed", None)
 
 
-def test_unexpected_error_hides_note_and_worker_survives(caplog, store):
+def test_unexpected_error_hides_note_and_worker_survives(capture, store):
     client = connect(FakeProvider(ValueError(NOTE), FOUND), store, workers=1)
     job = finish(client, client.post(URL, json=body()).json()["id"])
     assert (job["status"], job["error"]) == ("failed", "Internal error")
-    assert "ValueError" in caplog.text and NOTE not in caplog.text
+    assert "ValueError" in capture.getvalue() and NOTE not in capture.getvalue()
     assert finish(client, client.post(URL, json=body()).json()["id"])["status"] == "succeeded"
 
 

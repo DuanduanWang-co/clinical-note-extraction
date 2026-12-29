@@ -9,7 +9,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -104,6 +104,19 @@ MIGRATIONS = [
     ALTER TABLE extractions ADD COLUMN model_id TEXT;
     ALTER TABLE extractions ADD COLUMN own_key INTEGER NOT NULL DEFAULT 0
     """,
+    """
+    CREATE TABLE questions (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users (id),
+        own_key INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        model TEXT,
+        prompt_tokens INTEGER,
+        completion_tokens INTEGER
+    );
+    CREATE INDEX questions_user ON questions (user_id, created_at);
+    CREATE INDEX extractions_owner ON extractions (owner_id, created_at)
+    """,
 ]
 
 
@@ -182,8 +195,23 @@ class Summary:
     complete: bool
 
 
+@dataclass(frozen=True)
+class Usage:
+    """What one user used, with shared and own keys."""
+    name: str
+    notes: int
+    questions: int
+    prompt_tokens: int
+    completion_tokens: int
+
+
 def now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def today() -> str:
+    """Start of the current UTC day, comparable with stored times."""
+    return datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
 
 
 def when(value: str | None) -> datetime | None:
@@ -197,6 +225,17 @@ def to_user(row: sqlite3.Row) -> User:
 def to_checked(row: sqlite3.Row) -> CheckedItem:
     item = Item(**{name: row[name] for name in Item.model_fields})
     return CheckedItem(item, row["verdict"], row["origin"], row["original_name"])
+
+
+def claim(path: Path) -> sqlite3.Connection:
+    """Lock out other services for as long as the returned connection is open."""
+    owner = sqlite3.connect(f"{path}.lock", timeout=0, isolation_level=None, check_same_thread=False)
+    try:
+        owner.execute("BEGIN EXCLUSIVE")
+    except sqlite3.OperationalError as error:
+        owner.close()
+        raise StoreError(f"Database {path} is in use by another service. Stop it first.") from error
+    return owner
 
 
 class Store:
@@ -216,13 +255,12 @@ class Store:
 
     def claim(self) -> None:
         """Claim the right to run jobs, using a .lock file. Released on close or exit, including a crash."""
-        owner = sqlite3.connect(f"{self.path}.lock", timeout=0, isolation_level=None, check_same_thread=False)
-        try:
-            owner.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError as error:
-            owner.close()
-            raise StoreError(f"Database {self.path} is in use by another service. Stop it first.") from error
-        self.owner = owner
+        self.owner = claim(self.path)
+
+    def check(self) -> None:
+        """Fails if the database cannot be read."""
+        with self.lock:
+            self.db.execute("SELECT 1 FROM users LIMIT 1").fetchone()
 
     def close(self) -> None:
         with self.lock:
@@ -290,6 +328,48 @@ class Store:
             rows = db.execute("SELECT id FROM extractions WHERE status = 'queued' ORDER BY seq").fetchall()
         return [row["id"] for row in rows]
 
+    def notes_today(self, user_id: int) -> int:
+        """Notes submitted today that a shared key pays for."""
+        with self._transaction() as db:
+            return db.execute("SELECT COUNT(*) FROM extractions WHERE owner_id = ? AND own_key = 0 "
+                              "AND created_at >= ?", (user_id, today())).fetchone()[0]
+
+    def start_question(self, user_id: int, own_key: bool, limit: int) -> int | None:
+        """Record that a question is asked, but not its text. None if the user's daily limit is reached."""
+        with self._transaction() as db:
+            used = db.execute("SELECT COUNT(*) FROM questions WHERE user_id = ? AND own_key = 0 "
+                              "AND created_at >= ?", (user_id, today())).fetchone()[0]
+            if not own_key and used >= limit:
+                return None
+            return db.execute("INSERT INTO questions (user_id, own_key, created_at) VALUES (?, ?, ?)",
+                              (user_id, own_key, now())).lastrowid
+
+    def finish_question(self, question_id: int, model: str, prompt_tokens: int,
+                        completion_tokens: int) -> None:
+        with self._transaction() as db:
+            db.execute("UPDATE questions SET model = ?, prompt_tokens = ?, completion_tokens = ? "
+                       "WHERE id = ?",
+                       (model, prompt_tokens, completion_tokens, question_id))
+
+    def cancel_question(self, question_id: int) -> None:
+        """The question never reached a model, so it does not count."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+
+    def usage(self, days: int) -> list[Usage]:
+        """Per user, most tokens first. Failed work counts, but without its tokens."""
+        since = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT u.name, SUM(w.note) AS notes, SUM(1 - w.note) AS questions, "
+                "SUM(COALESCE(w.sent, 0)) AS sent, SUM(COALESCE(w.received, 0)) AS received FROM ("
+                "SELECT owner_id AS user_id, 1 AS note, prompt_tokens AS sent, completion_tokens AS received"
+                ", created_at FROM extractions UNION ALL "
+                "SELECT user_id, 0, prompt_tokens, completion_tokens, created_at FROM questions) w "
+                "JOIN users u ON u.id = w.user_id WHERE w.created_at >= ? "
+                "GROUP BY u.id ORDER BY sent + received DESC", (since,)).fetchall()
+        return [Usage(*row) for row in rows]
+
     def start(self, job_id: str, model: str, prompts: dict[str, str]) -> None:
         with self._transaction() as db:
             db.execute("UPDATE extractions SET status = 'running', started_at = ?, model = ?, prompts = ? "
@@ -314,6 +394,12 @@ class Store:
         with self._transaction() as db:
             db.execute("UPDATE extractions SET status = 'failed', finished_at = ?, error = ? WHERE id = ?",
                        (now(), error, job_id))
+
+    def fail_unfinished(self, error: str) -> None:
+        """Fail waiting and running jobs, after restoring a backup."""
+        with self._transaction() as db:
+            db.execute("UPDATE extractions SET status = 'failed', finished_at = ?, error = ? "
+                       "WHERE status IN ('queued', 'running')", (now(), error))
 
     def fail_running(self, error: str) -> None:
         """Mark running jobs as failed. Only for startup, when they must be left over from an interruption."""
