@@ -30,6 +30,12 @@ def test_load_gold_reads_status_and_position():
     ]
 
 
+def test_only_uncertain_diseases_are_marked():
+    ann = ANN + "A2\tPOLARITY T3 UNCERTAIN\n"
+    assert [g["uncertain"] for g in load_gold(ann)] == [False, True]
+    assert not any(g["uncertain"] for g in load_gold(ANN.replace("NEG", "UNCERTAIN")))
+
+
 def test_validate_accepts_discontinuous_span():
     assert validate("left upper arm", "T1\tSign_symptom 0 4;11 14\tleft arm") == ([], [])
 

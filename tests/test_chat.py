@@ -47,7 +47,7 @@ GROK = '{"code": "invalid-argument", "error": "Incorrect API key provided."}'
     (401, "", "DeepSeek rejected the API key"), (402, "", "The DeepSeek account has no balance left"),
     (400, GEMINI, "DeepSeek rejected the API key"), (400, GROK, "DeepSeek rejected the API key"),
     (400, "Bad temperature", "DeepSeek call failed (APIStatusError)"),
-    (404, "", "DeepSeek does not offer the model deepseek-v4-flash to this account"),
+    (404, "", "DeepSeek does not offer the model deepseek-flash to this account"),
     (418, "", "DeepSeek call failed (APIStatusError)")])
 def test_status_errors_are_explained_without_the_sdk_text(monkeypatch, status, body, message):
     def fail(**_):

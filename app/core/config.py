@@ -46,7 +46,7 @@ class ModelConfig(BaseModel):
 
 
 DEEPSEEK = ModelConfig(id="deepseek", label="DeepSeek", base_url="https://api.deepseek.com",
-                       model="deepseek-v4-flash", key_env="DEEPSEEK_API_KEY")
+                       model="deepseek-flash", key_env="DEEPSEEK_API_KEY")
 
 
 @dataclass(frozen=True)
@@ -56,8 +56,8 @@ class Settings:
     max_retries: int = 2
     database_path: Path = ROOT / "data" / "app.db"
     # Per user and UTC day, for shared keys only: someone else pays for these
-    daily_notes: int = 50
-    daily_questions: int = 100
+    daily_notes: int = 10
+    daily_questions: int = 20
 
     def model(self, model_id: str) -> ModelConfig:
         return next(model for model in self.models if model.id == model_id)

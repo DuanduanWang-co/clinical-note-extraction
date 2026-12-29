@@ -9,9 +9,14 @@ from app.schema import Item
 from app.services.verification import normalize
 
 CUE = (r"(?<!not )(?<!less )(?:suspected|possible|possibly|probable|probably|presumed|presumptive|likely"
-       r"|suspicion (?:of|for)|suspicious (?:of|for)|possibility of|concern for|rule out"
-       r"|differential diagnosis (?:includes|included))")
-LINK = r"(?: (?:a|an|the|as|to be|to have|of|of having|diagnosis (?:of|is|was)|diagnoses of|case of))*"
+       r"|suspicion (?:of|for)|suspicious (?:of|for)|possibility of|concern for|concerning for|rule out"
+       r"|to exclude|suggestive of|suggests|suggesting|(?:under the|clinical|initial) impression of"
+       r"|(?:provisional|working|tentative) diagnosis)")
+LINK = (r"(?: (?:a|an|the|as|to be|to have|to be due to|of|of having|diagnosis (?:of|is|was)|diagnoses of"
+        r"|case of))*")
+# Everything listed as a differential diagnosis, up to the end of the sentence or the next statement
+LISTED = (r"(?<!not )differential diagnos[ei]s (?:of (?:[a-z0-9]+ ){1,4})?(?:includes|included|include"
+          r"|was|were|is|are)(?: (?!(?:but|however|which|was|were|is|are|and then) )[a-z0-9,()/-]+){0,30}?")
 # Up to three describing words. The listed words start a new phrase, where the cue no longer applies
 STOP = ("and as at after because before but by caused due during for from given had has have in is of on "
         "related secondary since that to was were which who with without").replace(" ", "|")
@@ -19,6 +24,7 @@ WORDS = rf"(?: (?!(?:{STOP}) )[a-z0-9]+){{0,3}}"
 AFTER = (r"(?: \( [a-z0-9]+ \))?"  # an abbreviation, as in "deep vein thrombosis (DVT) was suspected"
          r"(?: (?:was|is|were|are) (?:initially |strongly |highly )?"
          r"(?:suspected|possible|probable|presumed|likely)"
+         r"| (?:was|were) (?:initially )?considered(?! (?:to|the|a|an|as) )"
          r"| (?:could not|cannot|can not) be (?:excluded|ruled out))")
 CONFIRMED = re.compile(r"(?<!not )(?<!never )\b(?:confirmed|confirming|confirms|proven)\b")
 
@@ -27,7 +33,7 @@ def is_uncertain(name: str, evidence: str) -> bool:
     name, evidence = re.escape(normalize(name).strip()), normalize(evidence)
     if not name or CONFIRMED.search(evidence):
         return False
-    return bool(re.search(rf" {CUE}{LINK}{WORDS} {name} | {name}{AFTER} ", evidence))
+    return bool(re.search(rf" (?:{CUE}{LINK}{WORDS}|{LISTED}) {name} | {name}{AFTER} ", evidence))
 
 
 def mark_suspected(item: Item) -> Item:

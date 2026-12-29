@@ -65,6 +65,14 @@ def parse_ann(ann: str) -> tuple[dict, dict, set]:
     return spans, events, negated
 
 
+def uncertain_ids(ann: str) -> set:
+    """Entities marked as uncertain. Unlike the status, this can be combined with history or family."""
+    _, events, _ = parse_ann(ann)
+    marks = (line.split("\t")[1].split() for line in ann.split("\n") if line.startswith("A"))
+    return {events.get(mark[1], mark[1]) for mark in marks
+            if mark[0] == "POLARITY" and mark[2] == "UNCERTAIN"}
+
+
 # ---------- Validate ----------
 
 def validate(text: str, ann: str) -> tuple[list, list]:
@@ -107,10 +115,11 @@ def find_duplicates(documents: dict) -> list:
 # ---------- Convert ----------
 
 def load_gold(ann: str) -> list:
-    """Convert to a list of {category, name, status, start, end}.
+    """Convert to a list of {category, name, status, uncertain, start, end}.
 
     Keeps every mention; evaluation removes duplicates."""
     spans, events, negated = parse_ann(ann)
+    uncertain = uncertain_ids(ann)
     negated_spans = {events.get(target, target) for target in negated}
     bounds = [(label, pieces[0][0], pieces[-1][1]) for label, pieces, _ in spans.values()]
 
@@ -131,6 +140,7 @@ def load_gold(ann: str) -> list:
         else:
             status = "present"
         gold.append({"category": CATEGORIES[label], "name": text, "status": status,
+                     "uncertain": key in uncertain and label == "Disease_disorder",
                      "start": start, "end": end})
     return gold
 

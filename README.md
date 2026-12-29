@@ -197,7 +197,7 @@ the backups. A public domain has not been tried yet, only `localhost`.
 
 ### Limits
 
-When a shared key pays, each user can submit 50 notes and ask 100 questions per UTC day, then gets a 429. Change this
+When a shared key pays, each user can submit 10 notes and ask 20 questions per UTC day, then gets a 429. Change this
 with `DAILY_NOTES` and `DAILY_QUESTIONS`. Failed notes and questions count too, because they may have cost money. There is
 no limit with a user's own key. Set a spending limit at the provider as well: these limits count requests, not money.
 
@@ -305,7 +305,7 @@ The 20 dev documents are for tuning prompts; the 50 test documents are for final
 | Problems, excluding tests and lab items | 81.4% | 79.5% |
 | Medications | 97.7% | 76.6% |
 
-Among matched items, status accuracy is 94.8%.
+Among matched items, status accuracy is 95.0%.
 
 "Excluding tests and lab items": the dataset labels these separately, so extracting them counts as neither right nor
 wrong. Report both figures, not just the higher one.
@@ -334,15 +334,22 @@ Two ways to mark them were tried:
 | Prompt v3, where the model sets the status | Overall F1 fell from 82.0% to 79.6% on the dev set, so it is not used |
 | Rule on the evidence, with prompt v2 (used) | Does not change which items are extracted |
 
-- The rule was first tried on 710 annotated diagnosis mentions in the 130 documents outside the dev and test sets. It
-  marked 22, of which 21 were right on manual reading. It was then extended with common
-  phrases it had missed, and now marks 32. That second figure is optimistic, because the same documents were used to
-  improve the rule.
-- It reads only the quoted evidence, so doubt expressed elsewhere in the note is missed.
-- The dataset marks some mentions as `UNCERTAIN`. In those 130 documents, the rule finds only 17 of the 56 diagnoses
-  marked this way (30%), so **a diagnosis shown as `present` may still be unconfirmed**. `evaluate.py` does not use
-  these marks yet and scores `suspected` as `present`.
+- The dataset marks some diagnoses as `UNCERTAIN`. In the 130 documents outside the dev and test sets, the rule finds 36
+  of 56 (64%); before it learned phrases such as "suggestive of" and lists of differential diagnoses, it found 17. This is
+  optimistic, because the same documents were used to improve it. The test set has not been used yet.
+- It also marks 22 that the dataset does not. Nearly all of them are worded as doubtful in the text ("presumed",
+  "possible"), and several of the 20 it misses are not, so these marks are only a rough guide.
+- It reads only the quoted evidence, so doubt expressed elsewhere in the note is missed. **A diagnosis shown as `present`
+  may still be unconfirmed.**
+- `evaluate.py` reports suspected diagnoses separately and counts them as `present` in the status accuracy. The dev set
+  has only 3, too few to judge.
 - Prompt v3 is kept for reference and can be evaluated with `--prompt v3`.
+
+### Missed medications
+
+Of the 26 medications missed on the dev set, about half are brand names or abbreviations of a drug that was extracted, or
+words such as "the drug". The others are mostly drugs that were stopped or not given, treatments such as chemotherapy,
+and anaesthesia. Prompt v4 asks for these. **It has not been run yet and is not in use**; try it with `--prompt v4`.
 
 ## Progress
 

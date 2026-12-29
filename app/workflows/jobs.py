@@ -21,7 +21,7 @@ class LimitReached(RuntimeError):
 
 class Jobs:
     def __init__(self, catalog: Catalog, store: Store, workers: int = 2, max_waiting: int = 20,
-                 daily_notes: int = 50):
+                 daily_notes: int = 10):
         self.catalog, self.store, self.max_waiting = catalog, store, max_waiting
         self.daily_notes = daily_notes
         self.prompts = load_prompts(*CURRENT)

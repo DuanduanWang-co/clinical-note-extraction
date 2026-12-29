@@ -12,6 +12,7 @@ from app.core.prompts import load_prompt, load_prompts
 from app.providers.base import ProviderError
 from app.providers.chat import ChatProvider
 from app.schema import Item
+from app.services.uncertainty import mark_suspected
 from app.services.verification import contains, normalize
 from app.workflows.extraction import CheckedItem, ExtractionResult, check, refine, run
 from pipelines.prepare_data import CATEGORIES, PROCESSED, SPLIT_SIZES
@@ -22,7 +23,8 @@ MODEL = "deepseek"  # other models get their own folder in outputs, so results n
 PREDICTED = {"diagnosis": "problem", "abnormal_finding": "problem", "medication": "medication"}
 # Change this when the recall or revision prompts or workflow change, or stale caches will be read
 AGENT = "agent2"
-PROMPTS = {"v1": "extraction_en_v1", "v2": "extraction_en_v2", "v3": "extraction_en_v3"}
+PROMPTS = {"v1": "extraction_en_v1", "v2": "extraction_en_v2", "v3": "extraction_en_v3",
+           "v4": "extraction_en_v4"}
 
 
 def agent_version(recall: bool) -> str:
@@ -31,9 +33,10 @@ def agent_version(recall: bool) -> str:
 
 
 def to_scored(item: Item) -> dict:
-    """Convert to the dataset's labels. Its UNCERTAIN marks are not used, so suspected counts as present."""
+    """Convert to the dataset's labels. Suspected is measured separately, so here it counts as present."""
     status = "present" if item.status == "suspected" else item.status
-    return {**item.model_dump(), "category": PREDICTED[item.category], "status": status}
+    return {**item.model_dump(), "category": PREDICTED[item.category], "status": status,
+            "kind": item.category, "suspected": item.status == "suspected"}
 
 
 def term(name: str) -> str:
@@ -191,7 +194,7 @@ def main() -> None:
             continue
 
         predicted = dedupe([
-            {**to_scored(checked.item),
+            {**to_scored(mark_suspected(checked.item)),
              **({"origin": checked.origin, "failed": checked.failed} if args.agent else {})}
             for checked in result.items if checked.item.category in PREDICTED
         ])
@@ -208,6 +211,13 @@ def main() -> None:
             total["neg.gold"] += is_neg_gold
             total["neg.pred"] += is_neg_pred
             total["neg.hit"] += is_neg_gold and is_neg_pred
+        unsure = {term(g["name"]) for g in document["gold"] if g.get("uncertain")}
+        for i, j in pairs:
+            if predicted[i]["kind"] == "diagnosis":
+                marked, wanted = predicted[i]["suspected"], term(gold[j]["name"]) in unsure
+                total["suspected.gold"] += wanted
+                total["suspected.pred"] += marked
+                total["suspected.hit"] += marked and wanted
         total["items"] += len(result.items)
         total["not_found"] += sum(checked.verdict == "not_found" for checked in result.items)
         total["prompt_tokens"] += result.prompt_tokens
@@ -253,6 +263,8 @@ def main() -> None:
     print(f"Status accuracy (matched items only) {ratio('status.hit', 'status.pairs')}")
     print(f"Negation (matched items only): precision {ratio('neg.hit', 'neg.pred')}, "
           f"recall {ratio('neg.hit', 'neg.gold')}")
+    print(f"Suspected (matched diagnoses only): precision {ratio('suspected.hit', 'suspected.pred')}, "
+          f"recall {ratio('suspected.hit', 'suspected.gold')}")
     print(f"Without evidence {ratio('not_found', 'items')}")
     if args.agent:
         print(f"Passed automatically: precision {ratio('passed.hit', 'passed.pred')}")
