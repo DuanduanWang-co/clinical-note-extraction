@@ -83,7 +83,7 @@ manage.py                manage users and access keys
 app/api/                 HTTP API: request and response formats, routes
 app/workflows/           extract -> check evidence -> revise -> human review (recall optional); background jobs
 app/repositories/        database access
-app/services/            extraction, evidence checks, keys
+app/services/            extraction, evidence checks, suspected diagnoses, keys
 app/providers/           model calls; the only place that may import openai (enforced by ruff)
 app/core/                settings and prompt loading
 app/schema.py            data passed between layers
@@ -99,7 +99,9 @@ would read stale results.
 1. **Extract**: if the output is cut off or malformed, ask again with the reason, up to 2 times.
 2. **Check evidence**: the evidence must be a quote from the note, and the name must appear in the evidence.
 3. **Revise**: ask again only about failed items, up to two rounds, then recheck. Fixes that lose key words are rejected.
-4. **Human review**: items that still fail are marked `[review]` or `[no evidence]`.
+4. **Mark suspected diagnoses**: a diagnosis whose evidence uses words such as "suspected", "possible" or "cannot be
+   excluded" gets the status `suspected`. This is a rule, not a model call.
+5. **Human review**: items that still fail are marked `[review]` or `[no evidence]`.
 
 The model may drop an item only if its evidence is made up, and dropped items are listed. If a later step fails, the
 results so far are kept with a notice.
@@ -161,6 +163,23 @@ wrong. Report both figures, not just the higher one.
 - Only 38.1% (8/21) of recalled items were right and none was a correct medication, so recall is off by default.
 - The columns are close. Twenty documents are not enough to show that the full workflow beats a single pass.
 
+### Suspected diagnoses
+
+Two ways to mark them were tried:
+
+| Approach | Result |
+|---|---|
+| Prompt v3, where the model sets the status | Overall F1 fell from 82.0% to 79.6% on the dev set, so it is not used |
+| Rule on the evidence, with prompt v2 (used) | Does not change which items are extracted |
+
+- The rule was first tried on 710 annotated diagnosis mentions in the 130 documents outside the dev and test sets. It
+  marked 22, of which 21 were right on manual reading, and missed about as many. It was then extended with common
+  phrases it had missed, and now marks 32. That second figure is optimistic, because the same documents were used to
+  improve the rule.
+- It reads only the quoted evidence, so doubt expressed elsewhere in the note is missed.
+- The dataset does not label suspected diagnoses, so evaluation scores `suspected` as `present`.
+- Prompt v3 is kept for reference and can be evaluated with `--prompt v3`.
+
 ## Progress
 
 - [x] Text to JSON
@@ -172,6 +191,7 @@ wrong. Report both figures, not just the higher one.
 - [x] Stage 2: layered structure
 - [x] Stage 3a: revision and human review, optional recall
 - [x] Stage 3b: measured on the dev set; recall off by default
+- [x] Stage 3c: suspected diagnoses marked by rule
 - [x] Stage 4a: API
 - [x] Stage 4b: database
 - [x] Stage 4c: authentication

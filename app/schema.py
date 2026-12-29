@@ -4,7 +4,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, field_validator, model_validator
 
 Category = Literal["diagnosis", "medication", "allergy", "abnormal_finding"]
-Status = Literal["present", "negated", "history", "family"]
+Status = Literal["present", "suspected", "negated", "history", "family"]
 
 
 class Item(BaseModel):

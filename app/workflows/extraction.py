@@ -1,7 +1,8 @@
 """Extraction workflow shared by main.py and evaluate.py.
 
 run     one pass: extract -> check evidence
-refine  on an existing result: re-ask only about failed items (up to two rounds) -> human review
+refine  on an existing result: re-ask only about failed items (up to two rounds) -> human review;
+        finally mark unconfirmed diagnoses as suspected
 
 Recall (asking once for missed items before revising) is off by default; turn it on with recall=True. On the
 dev set under half of the recalled items were right and medication recall did not improve. When it is on,
@@ -14,6 +15,7 @@ from app.core.prompts import Prompts
 from app.providers.base import Meter, Provider, ProviderError
 from app.schema import Item
 from app.services.extraction import extract, find_missed, revise
+from app.services.uncertainty import mark_suspected
 from app.services.verification import Verdict, lost_words, normalize, verify
 
 Origin = Literal["extract", "recall"]
@@ -115,8 +117,9 @@ def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Promp
             else:
                 confirmed.add(key)  # kept, or a drop despite real evidence: let a human decide
 
+    final = [replace(checked, item=mark_suspected(checked.item)) for checked in current.values()]
     return ExtractionResult(
-        items=unique(list(current.values())),
+        items=unique(final),
         prompt_tokens=base.prompt_tokens + meter.prompt_tokens,
         completion_tokens=base.completion_tokens + meter.completion_tokens,
         calls=base.calls + meter.calls,

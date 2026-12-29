@@ -21,12 +21,18 @@ OUTPUT = Path("outputs")
 PREDICTED = {"diagnosis": "problem", "abnormal_finding": "problem", "medication": "medication"}
 # Change this when the recall or revision prompts or workflow change, or stale caches will be read
 AGENT = "agent2"
-PROMPTS = {"v1": "extraction_en_v1", "v2": "extraction_en_v2"}
+PROMPTS = {"v1": "extraction_en_v1", "v2": "extraction_en_v2", "v3": "extraction_en_v3"}
 
 
 def agent_version(recall: bool) -> str:
     """Keep results with and without recall apart."""
     return AGENT if recall else f"{AGENT}-norecall"
+
+
+def to_scored(item: Item) -> dict:
+    """Convert to the dataset's labels. It has no suspected status and annotates those as present."""
+    status = "present" if item.status == "suspected" else item.status
+    return {**item.model_dump(), "category": PREDICTED[item.category], "status": status}
 
 
 def term(name: str) -> str:
@@ -179,7 +185,7 @@ def main() -> None:
             continue
 
         predicted = dedupe([
-            {**checked.item.model_dump(), "category": PREDICTED[checked.item.category],
+            {**to_scored(checked.item),
              **({"origin": checked.origin, "failed": checked.failed} if args.agent else {})}
             for checked in result.items if checked.item.category in PREDICTED
         ])

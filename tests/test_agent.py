@@ -136,3 +136,11 @@ def test_templates_have_placeholders():
     prompts = load_prompts(*CURRENT)
     for template in (prompts.recall, prompts.revise):
         assert template.count("{note}") == 1 and template.count("{items}") == 1
+
+
+def test_unconfirmed_diagnosis_is_marked_suspected():
+    note = "She was treated for possible sepsis."
+    found = json.dumps({"items": [{"category": "diagnosis", "name": "sepsis", "status": "present",
+                                   "evidence": "treated for possible sepsis"}]})
+    result = run_agent(FakeProvider(found), note, PROMPTS)
+    assert result.items[0].item.status == "suspected" and not result.needs_review

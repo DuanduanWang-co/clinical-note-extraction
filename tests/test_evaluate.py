@@ -5,7 +5,8 @@ import pytest
 import evaluate
 from app.providers.base import ProviderError
 from app.providers.fake import FakeProvider
-from evaluate import dedupe, is_ignored, match, term
+from app.schema import Item
+from evaluate import dedupe, is_ignored, match, term, to_scored
 
 
 def item(name: str, status: str = "present", category: str = "problem") -> dict:
@@ -47,6 +48,13 @@ def test_generic_lab_value_needs_exact_name():
     ignored = {"tests": [], "values": ["enlarged", "round nuclei"]}
     assert not is_ignored(item("enlarged appendix"), [], ignored)
     assert is_ignored(item("round nuclei"), [], ignored)
+
+
+def test_suspected_is_scored_as_present():
+    suspected = Item(category="diagnosis", name="sepsis", status="suspected", evidence="possible sepsis")
+    scored = to_scored(suspected)
+    assert (scored["category"], scored["status"]) == ("problem", "present")
+    assert suspected.status == "suspected"
 
 
 EMPTY = '{"items": []}'

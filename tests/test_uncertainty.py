@@ -1,0 +1,47 @@
+import pytest
+
+from app.schema import Item
+from app.services.uncertainty import is_uncertain, mark_suspected
+
+
+@pytest.mark.parametrize("name, evidence", [
+    ("sarcoidosis", "Possible sarcoidosis."),
+    ("sarcoidosis", "a presumptive diagnosis of pulmonary sarcoidosis"),
+    ("lung abscess", "Imaging was suspicious for a lung abscess"),
+    ("pneumonia", "probable sepsis or pneumonia"),
+    ("sarcoidosis", "Sarcoidosis was initially suspected"),
+    ("sarcoidosis", "sarcoidosis could not be excluded"),
+    ("sarcoidosis", "he was suspected of having sarcoidosis"),
+    ("sarcoidosis", "the presumed diagnosis was sarcoidosis"),
+    ("deep vein thrombosis", "Deep vein thrombosis (DVT) was suspected"),
+    ("sarcoidosis", "suspected sarcoidosis, not confirmed by biopsy"),
+])
+def test_uncertain(name, evidence):
+    assert is_uncertain(name, evidence)
+
+
+@pytest.mark.parametrize("name, evidence", [
+    ("sarcoidosis", "She was diagnosed with sarcoidosis"),
+    ("sarcoidosis", "Suspected sarcoidosis was confirmed by biopsy"),
+    ("diabetes", "suspected infection in a patient with diabetes"),
+    ("diabetes", "a possible complication of diabetes"),
+    ("diabetes", "most likely due to diabetes"),
+    ("diabetes", "Surgery was not possible. Diabetes was treated"),
+    ("sarcoidosis", "other causes in the differential diagnosis of sarcoidosis"),
+    ("sarcoidosis", "unlikely sarcoidosis"),
+    ("", "possible"),
+])
+def test_not_uncertain(name, evidence):
+    assert not is_uncertain(name, evidence)
+
+
+@pytest.mark.parametrize("category, status, expected", [
+    ("diagnosis", "present", "suspected"),
+    ("diagnosis", "history", "suspected"),
+    ("diagnosis", "negated", "negated"),
+    ("diagnosis", "family", "family"),
+    ("abnormal_finding", "present", "present"),
+])
+def test_only_present_or_past_diagnoses_change(category, status, expected):
+    item = Item(category=category, name="sepsis", status=status, evidence="possible sepsis")
+    assert mark_suspected(item) == item.model_copy(update={"status": expected})

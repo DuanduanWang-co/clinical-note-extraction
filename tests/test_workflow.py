@@ -61,7 +61,7 @@ def test_api_key_is_not_printed():
     assert "secret" not in repr(Settings(api_key="secret"))
 
 
-@pytest.mark.parametrize("name", ["extraction_en_v1", "extraction_en_v2"])
+@pytest.mark.parametrize("name", ["extraction_en_v1", "extraction_en_v2", "extraction_en_v3"])
 def test_prompts_load(name):
     prompt = load_prompt(name)
     assert '"items"' in prompt and prompt == prompt.strip()
