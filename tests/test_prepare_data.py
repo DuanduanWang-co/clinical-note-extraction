@@ -73,7 +73,7 @@ def test_prepare_writes_splits(source, tmp_path):
     lambda folder: (folder / "0.ann").unlink(),
     lambda folder: (folder / "0.txt").write_text("", encoding="utf-8"),
     lambda folder: (folder / "0.txt").write_bytes((folder / "1.txt").read_bytes()),
-    lambda folder: (folder / "0.txt").write_bytes("发热".encode("gbk")),
+    lambda folder: (folder / "0.txt").write_bytes(b"\xb7\xa2"),
 ])
 def test_prepare_writes_nothing_on_error(source, tmp_path, break_it):
     break_it(source)

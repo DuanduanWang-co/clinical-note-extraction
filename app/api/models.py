@@ -1,6 +1,6 @@
-"""接口的请求和响应格式。与内部结构分开，内部重构不会影响调用方。"""
+"""Request and response formats. Kept apart from internal types so refactoring does not affect callers."""
 from datetime import datetime
-from typing import Literal, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -15,8 +15,8 @@ MAX_NOTE_LENGTH = 20_000
 class ExtractionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    note: str = Field(max_length=MAX_NOTE_LENGTH, description="病历原文，请勿提交真实患者数据")
-    language: Literal["zh", "en"] = Field(description="病历的语言，决定使用哪套提示词")
+    note: str = Field(max_length=MAX_NOTE_LENGTH,
+                      description="English clinical note. Do not submit real patient data")
 
     @field_validator("note")
     @classmethod

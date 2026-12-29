@@ -10,7 +10,7 @@ select = ["E", "F", "I", "B", "UP", "TID251"]
 "app/providers/deepseek.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"openai".msg = "只有 app/providers/ 可以调用模型 SDK"
+"openai".msg = "Only app/providers/ may call the model SDK"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,4 +1,4 @@
-"""不联网的假模型，供测试使用：依次返回预设内容，并记录收到的输入。"""
+"""Offline fake model for tests: returns preset replies in order and records its inputs."""
 from app.providers.base import Completion, ProviderError
 
 
@@ -12,7 +12,7 @@ class FakeProvider:
     def complete(self, system: str, user: str) -> Completion:
         self.calls.append((system, user))
         if not self.replies:
-            raise ProviderError("假模型没有更多预设回复")
+            raise ProviderError("The fake model has no replies left")
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply

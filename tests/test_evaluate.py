@@ -73,7 +73,7 @@ def test_recall_and_default_do_not_share_cache(tmp_path, monkeypatch):
 
 
 def test_incomplete_result_is_not_cached(tmp_path, monkeypatch):
-    provider = FakeProvider(EMPTY, ProviderError("断网"))
+    provider = FakeProvider(EMPTY, ProviderError("offline"))
     monkeypatch.setattr(evaluate, "OUTPUT", tmp_path)
     monkeypatch.setattr(evaluate, "get_provider", lambda offline: provider)
     assert evaluate.predict_agent("1", "note", "v2", fresh=False, recall=True).notices

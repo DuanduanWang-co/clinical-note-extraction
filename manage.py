@@ -1,8 +1,8 @@
-"""管理 API 的使用者和访问密钥，只能在本机运行。服务运行时也可以用，立即生效。
+"""Manage API users and access keys. Local use only. Works while the service is running, effective at once.
 
-python manage.py add 张三 --role user
-python manage.py rotate 张三
-python manage.py disable 张三
+python manage.py add alice --role user
+python manage.py rotate alice
+python manage.py disable alice
 python manage.py list
 """
 import argparse
@@ -14,13 +14,13 @@ from app.services.auth import hash_key, new_key
 
 
 def show(key: str) -> None:
-    print(f"访问密钥（只显示这一次，请妥善保存）：\n{key}")
+    print(f"Access key (shown only once, keep it safe):\n{key}")
 
 
 def execute(store: Store, args: argparse.Namespace) -> None:
     if args.command == "list":
         for user in store.users():
-            state = f"已停用 {user.disabled_at:%Y-%m-%d}" if user.disabled_at else "有效"
+            state = f"disabled {user.disabled_at:%Y-%m-%d}" if user.disabled_at else "active"
             print(f"{user.name} | {user.role} | {state}")
         return
 
@@ -30,24 +30,24 @@ def execute(store: Store, args: argparse.Namespace) -> None:
         show(key)
     elif args.command == "rotate":
         store.set_key(args.name, hash_key(key))
-        print("旧密钥已失效。")
+        print("The old key no longer works.")
         show(key)
     else:
         store.disable_user(args.name)
-        print(f"已停用 {args.name}，密钥立即失效。")
+        print(f"Disabled {args.name}. The key no longer works.")
 
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="管理 API 的使用者和访问密钥")
+    parser = argparse.ArgumentParser(description="Manage API users and access keys")
     commands = parser.add_subparsers(dest="command", required=True)
-    add = commands.add_parser("add", help="新增使用者并生成密钥")
+    add = commands.add_parser("add", help="add a user and create a key")
     add.add_argument("name")
     add.add_argument("--role", choices=["user", "reviewer"], default="user",
-                     help="user 只能看自己提交的；reviewer 能看全部")
-    commands.add_parser("rotate", help="换一把新密钥，旧的失效；已停用的会重新启用").add_argument("name")
-    commands.add_parser("disable", help="停用使用者").add_argument("name")
-    commands.add_parser("list", help="列出使用者")
+                     help="user sees only their own submissions; reviewer sees all")
+    commands.add_parser("rotate", help="replace the key; also enables a disabled user").add_argument("name")
+    commands.add_parser("disable", help="disable a user").add_argument("name")
+    commands.add_parser("list", help="list users")
     args = parser.parse_args()
 
     try:

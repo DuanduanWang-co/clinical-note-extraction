@@ -1,21 +1,24 @@
-# 病历结构化抽取与依据核查
+# Clinical Note Extraction with Evidence Checks
 
-用 DeepSeek 从病历文本中抽取诊断、用药、过敏史和异常结果，并核查每一条能否在原文中找到依据。
+Uses DeepSeek to extract diagnoses, medications, allergies and abnormal findings from English clinical
+notes, and checks that each item is supported by the text.
 
-> 仅供学习演示，不用于临床决策。示例病例均为虚构。
-> 病历文本会发送到 DeepSeek 的外部 API，请勿输入真实患者数据。
+> For learning and demonstration only, not for clinical decisions. The sample note is fictional.
+> Notes are sent to DeepSeek's external API. Do not submit real patient data.
 
-## 安装
+Only English notes are supported.
+
+## Setup
 
 ```powershell
 py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
+copy .env.example .env   # then fill in DEEPSEEK_API_KEY
 ```
 
-依赖版本锁定在 `constraints.txt`。只运行、不开发时，装 `requirements.txt` 即可。
+Versions are locked in `constraints.txt`. To run without developing, install `requirements.txt` only.
 
-## 运行
+## Run
 
 ```powershell
 .venv\Scripts\python main.py data/sample_note.txt
@@ -23,145 +26,154 @@ copy .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 
 ## API
 
-先创建一个使用者（密钥只显示一次），再启动服务：
+Create a user first (the key is shown only once), then start the service:
 
 ```powershell
-.venv\Scripts\python manage.py add 张三 --role user
+.venv\Scripts\python manage.py add alice --role user
 .venv\Scripts\python -m uvicorn app.api.main:create_app --factory
 ```
 
-启动后打开 <http://127.0.0.1:8000/docs> 查看和试用接口：先点 Authorize 填入密钥。提交病历会调用 DeepSeek 并产生费用。
+Open <http://127.0.0.1:8000/docs> to try it: click Authorize and enter the key. Submitting a note calls
+DeepSeek and costs money.
 
-| 接口 | 作用 |
+| Endpoint | Purpose |
 |---|---|
-| `POST /v1/extractions` | 提交 `{"note": "病历原文", "language": "zh"}`（或 `"en"`），返回 202 和编号 |
-| `GET /v1/extractions/{id}` | 查询状态：`queued`、`running`、`succeeded`、`failed`；完成后包含结果 |
-| `GET /health` | 服务是否在运行 |
+| `POST /v1/extractions` | Submit `{"note": "..."}`; returns 202 and an id |
+| `GET /v1/extractions/{id}` | Status: `queued`, `running`, `succeeded` or `failed`; includes the result when done |
+| `GET /health` | Whether the service is running |
 
-- 同时处理 2 篇，最多排队 20 篇，超出时返回 503。病历最长 20,000 字符。
-- **还没有 HTTPS，只能在本机使用**，不要加 `--host` 对外开放：密钥和病历会明文传输。
-- 每条结果都记录所用的模型和提示词版本。
+- Two notes run at a time and up to 20 wait; beyond that the API returns 503. Notes are limited to 20,000 characters.
+- **There is no HTTPS yet, so use it locally only.** Do not expose it with `--host`: keys and notes travel in plain text.
+- Every result records the model and prompt versions used.
 
-### 鉴权
+### Authentication
 
-除 `/health` 和文档页外，每个请求都要带请求头 `Authorization: Bearer <密钥>`，否则返回 401。
+Every request except `/health` and the docs pages needs the header `Authorization: Bearer <key>`; otherwise
+the API returns 401.
 
-| 角色 | 权限 |
+| Role | Can do |
 |---|---|
-| `user`（默认） | 提交病历，查看自己提交的结果 |
-| `reviewer` | 提交病历，查看所有人的结果 |
+| `user` (default) | Submit notes and see their own results |
+| `reviewer` | Submit notes and see everyone's results |
 
-- 查询别人的结果和不存在的编号，都返回同样的 404。
-- `manage.py` 还有 `rotate`（换密钥，旧的失效；已停用的会重新启用）、`disable`（停用）和 `list`。
-  服务运行时也能用，立即生效。停用前已经提交的任务仍会执行。
-- 数据库只存密钥的哈希，丢了只能换新的。
+- Someone else's id and an unknown id return the same 404.
+- `manage.py` also has `rotate` (replace the key; also enables a disabled user), `disable` and `list`. They work
+  while the service is running and take effect at once. Jobs submitted before a user was disabled still run.
+- Only key hashes are stored. A lost key can only be replaced.
 
-### 数据库
+### Database
 
-病历、进度和结果保存在 SQLite 文件 `data/app.db`（不入库），可用 `.env` 里的 `DATABASE_PATH` 更换位置。
+Notes, progress and results are stored in the SQLite file `data/app.db` (not committed). Set `DATABASE_PATH` in
+`.env` to move it.
 
-- 服务重启后结果仍在，排队中的任务会继续执行（会调用 DeepSeek）。
-- 重启时正在执行的任务标为失败，不自动重跑，避免重复付费；需要时重新提交。
-- 同一时间只能运行一个服务，重复启动会报错，也不要加 `--workers`。备份文件前先停止服务。
-- **病历以明文保存，且不会自动删除。** 停止服务后删除 `data/app.db` 即可清空（使用者也会一起删除）。
-- 要改表结构时，在 `app/repositories/store.py` 的 `MIGRATIONS` 末尾追加，启动时自动升级，已有数据保留。
+- Results survive a restart, and waiting jobs continue (this calls DeepSeek).
+- Jobs that were running are marked as failed and not rerun, to avoid paying twice. Submit them again if needed.
+- Only one service can run at a time; a second one fails to start. Do not use `--workers`. Stop the service before
+  backing up the file.
+- **Notes are stored in plain text and never deleted automatically.** To clear everything, including users, stop the
+  service and delete `data/app.db`.
+- To change the schema, append to `MIGRATIONS` in `app/repositories/store.py`. Databases are upgraded at startup and
+  other data is kept.
 
-## 代码结构
+## Code layout
 
 ```text
-main.py / evaluate.py    入口
-manage.py                管理使用者和访问密钥
-app/api/                 HTTP 接口：请求和响应格式、路由
-app/workflows/           流程：抽取 → 依据核查 → 修正 → 转人工（补漏可选）；后台任务
-app/repositories/        数据库读写
-app/services/            业务逻辑：抽取、核查、密钥
-app/providers/           模型调用；只有这里能导入 openai（ruff 会检查）
-app/core/                配置和提示词读取
-app/schema.py            各层之间传递的数据格式
-configs/prompts/         提示词，文件名带版本号
-pipelines/               评测数据准备
+main.py / evaluate.py    entry points
+manage.py                manage users and access keys
+app/api/                 HTTP API: request and response formats, routes
+app/workflows/           extract -> check evidence -> revise -> human review (recall optional); background jobs
+app/repositories/        database access
+app/services/            extraction, evidence checks, keys
+app/providers/           model calls; the only place that may import openai (enforced by ruff)
+app/core/                settings and prompt loading
+app/schema.py            data passed between layers
+configs/prompts/         prompts, with the version in the file name
+pipelines/               evaluation data preparation
 ```
 
-已有版本的提示词不要改内容，要改就新建一个版本：评测缓存按版本号区分，改旧文件会读到过期结果。
+Never edit an existing prompt version; add a new one. Evaluation caches are keyed by version, so editing an old file
+would read stale results.
 
-## 流程
+## Workflow
 
-1. **抽取**：输出被截断或格式不对时，带着原因重问，最多 2 次。
-2. **依据核查**：依据必须是原文片段，名称必须在依据里。
-3. **修正**：只重问不合格的条目，最多两轮，修正后重新核查。改名丢掉关键词的修正会被拒绝。
-4. **转人工**：仍不合格的条目标为 `[复核]` 或 `[无依据]`。
+1. **Extract**: if the output is cut off or malformed, ask again with the reason, up to 2 times.
+2. **Check evidence**: the evidence must be a quote from the note, and the name must appear in the evidence.
+3. **Revise**: ask again only about failed items, up to two rounds, then recheck. Fixes that lose key words are rejected.
+4. **Human review**: items that still fail are marked `[review]` or `[no evidence]`.
 
-只有依据是编造的条目才允许模型删除，并且会列出来。中途失败时，保留已有结果并提示。
+The model may drop an item only if its evidence is made up, and dropped items are listed. If a later step fails, the
+results so far are kept with a notice.
 
-**补漏**（在依据核查之后再问一次有没有遗漏）默认关闭，加 `--recall` 打开，补出的条目标为 `[补漏]`，
-一律转人工。关闭的原因见下面的实测结果。
+**Recall** (asking once more for missed items, after the evidence check) is off by default. Turn it on with
+`--recall`; recalled items are marked `[recalled]` and always go to human review. The results below show why it is off.
 
-## 检查
+## Checks
 
 ```powershell
 .venv\Scripts\python -m ruff check .
 .venv\Scripts\python -m pytest
 ```
 
-两项都不需要 API key。推送到 GitHub 后，CI 会自动运行它们。
+Neither needs an API key. CI runs both after a push to GitHub.
 
-## 评测
+## Evaluation
 
-把 MACCROBAT2020 解压到 `data/external/maccrobat/`（不入库），然后运行：
+Unpack MACCROBAT2020 into `data/external/maccrobat/` (not committed), then run:
 
 ```powershell
 .venv\Scripts\python -m pipelines.prepare_data
 .venv\Scripts\python evaluate.py --split dev --limit 3
 ```
 
-第一条在本地校验标注，并生成 `data/processed/` 下的 `dev.jsonl`、`test.jsonl` 和 `report.json`；
-发现错误时会列出原因，且不写入任何文件。
+The first command validates the annotations locally and writes `dev.jsonl`, `test.jsonl` and `report.json` to
+`data/processed/`. On errors it lists the reasons and writes nothing.
 
-第二条会调用 DeepSeek 并产生费用；结果缓存在 `outputs/cache/`，加 `--fresh` 可忽略缓存，
-加 `--offline` 则只用缓存、保证不产生费用。加 `--agent` 评测完整流程（默认只评测单次抽取），
-再加 `--recall` 则包含补漏。
-开发集 20 篇用于调提示词，测试集 50 篇只用于最终验收。
+The second calls DeepSeek and costs money. Results are cached in `outputs/cache/`; `--fresh` ignores the cache and
+`--offline` uses only the cache, so it is always free. `--agent` evaluates the full workflow (the default is a single
+pass), and `--recall` adds recall to it.
+The 20 dev documents are for tuning prompts; the 50 test documents are for final acceptance only.
 
-### 英文基线（开发集 20 篇，v2 提示词）
+### Baseline (20 dev documents, prompt v2)
 
-| 指标 | 准确率 | 召回率 |
+| Metric | Precision | Recall |
 |---|---|---|
-| 诊断/异常 | 67.5% | 79.5% |
-| 诊断/异常，排除检查/化验 | 81.4% | 79.5% |
-| 用药 | 97.7% | 76.6% |
+| Problems (diagnoses and findings) | 67.5% | 79.5% |
+| Problems, excluding tests and lab items | 81.4% | 79.5% |
+| Medications | 97.7% | 76.6% |
 
-匹配上的条目中，状态正确率为 94.8%。
+Among matched items, status accuracy is 94.8%.
 
-“排除检查/化验”：数据集把检查和化验标在单独的类别里，抽到它们时不算对也不算错。
-两种口径都要看，不要只报较高的那个。
+"Excluding tests and lab items": the dataset labels these separately, so extracting them counts as neither right nor
+wrong. Report both figures, not just the higher one.
 
-### 完整流程（开发集 20 篇，v2 提示词）
+### Full workflow (20 dev documents, prompt v2)
 
-| 指标 | 单次抽取 | 修正（默认） | 修正 + 补漏 |
+| Metric | Single pass | Revision (default) | Revision + recall |
 |---|---|---|---|
-| 诊断/异常召回率 | 79.5% | 80.0% | 81.9% |
-| 诊断/异常准确率，排除检查/化验 | 81.4% | 82.3% | 80.4% |
-| 用药召回率 | 76.6% | 76.6% | 76.6% |
-| 用药准确率 | 97.7% | 97.7% | 96.6% |
-| 模型调用次数 | 20 | 42 | 62 |
+| Problem recall | 79.5% | 80.0% | 81.9% |
+| Problem precision, excluding tests and lab items | 81.4% | 82.3% | 80.4% |
+| Medication recall | 76.6% | 76.6% | 76.6% |
+| Medication precision | 97.7% | 97.7% | 96.6% |
+| Model calls | 20 | 42 | 62 |
 
-- “修正（默认）”一列是估算：从“修正 + 补漏”的结果里去掉补漏条目得到，没有单独调用模型重跑。
-- 补漏新增的条目只有 38.1%（8/21）是对的，用药没有补到一条正确的，所以默认关闭。
-- 各列相差不大，20 篇不足以证明完整流程的准确率或召回率高于单次抽取。
+- "Revision (default)" is an estimate: recalled items were removed from the "Revision + recall" results, without a
+  separate model run.
+- Only 38.1% (8/21) of recalled items were right and none was a correct medication, so recall is off by default.
+- The columns are close. Twenty documents are not enough to show that the full workflow beats a single pass.
 
-## 进度
+## Progress
 
-- [x] 文本 → JSON
-- [x] 原文依据核查
-- [x] 评测脚本
-- [x] 阶段 0：依赖锁定、代码检查、CI
-- [x] 阶段 1a：评测数据的校验与准备
-- [x] 阶段 1b：英文评测基线（中文评测暂缓）
-- [x] 阶段 2：分层重构
-- [x] 阶段 3a：修正、转人工的流程，补漏可选
-- [x] 阶段 3b：在开发集上实测效果，补漏改为默认关闭
-- [x] 阶段 4a：API
-- [x] 阶段 4b：数据库
-- [x] 阶段 4c：鉴权
-- [ ] 阶段 5：复核界面
-- [ ] 阶段 6：部署与监控
+- [x] Text to JSON
+- [x] Evidence checks
+- [x] Evaluation script
+- [x] Stage 0: locked dependencies, linting, CI
+- [x] Stage 1a: evaluation data validation and preparation
+- [x] Stage 1b: evaluation baseline
+- [x] Stage 2: layered structure
+- [x] Stage 3a: revision and human review, optional recall
+- [x] Stage 3b: measured on the dev set; recall off by default
+- [x] Stage 4a: API
+- [x] Stage 4b: database
+- [x] Stage 4c: authentication
+- [ ] Stage 5: review interface
+- [ ] Stage 6: deployment and monitoring

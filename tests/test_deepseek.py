@@ -1,4 +1,4 @@
-"""用假的 SDK 客户端检查适配层，不联网。"""
+"""Checks the adapter with a fake SDK client, offline."""
 from types import SimpleNamespace as NS
 
 import pytest

@@ -1,24 +1,21 @@
-"""读取 configs/prompts/ 下的提示词。
+"""Load prompts from configs/prompts/.
 
-评测缓存按版本号命名，所以已有版本不要改内容，要改就新建一个版本。
+Evaluation caches are named by version, so never edit an existing version; add a new one instead.
 """
 from dataclasses import dataclass
 
 from app.core.config import ROOT
 
 PROMPTS = ROOT / "configs" / "prompts"
-# 各语言当前使用的版本：抽取、补漏、修正
-CURRENT = {
-    "zh": ("extraction_zh_v1", "recall_zh_v2", "revise_zh_v2"),
-    "en": ("extraction_en_v2", "recall_en_v2", "revise_en_v2"),
-}
+# Versions in use: extraction, recall, revision
+CURRENT = ("extraction_en_v2", "recall_en_v2", "revise_en_v2")
 
 
 @dataclass(frozen=True)
 class Prompts:
-    extract: str  # 系统提示词，三种提问共用，保证规则一致
-    recall: str   # 补漏的提问模板，含 {note} 和 {items}
-    revise: str   # 修正的提问模板，含 {note} 和 {items}
+    extract: str  # system prompt shared by all three requests so the rules stay consistent
+    recall: str   # recall template with {note} and {items}
+    revise: str   # revision template with {note} and {items}
 
 
 def load_prompt(name: str) -> str:

@@ -24,36 +24,36 @@ def command(monkeypatch, capsys, *args) -> str:
 
 def test_key_lifecycle(path, monkeypatch, capsys):
     service = Store(path)
-    service.claim()  # 服务运行时也能管理
+    service.claim()  # keys can be managed while the service runs
 
-    first = command(monkeypatch, capsys, "add", "张三").split()[-1]
+    first = command(monkeypatch, capsys, "add", "alice").split()[-1]
     user = service.find_user(hash_key(first))
-    assert (user.name, user.role) == ("张三", "user")
+    assert (user.name, user.role) == ("alice", "user")
     assert first.encode() not in path.read_bytes()
 
-    second = command(monkeypatch, capsys, "rotate", "张三").split()[-1]
+    second = command(monkeypatch, capsys, "rotate", "alice").split()[-1]
     assert service.find_user(hash_key(first)) is None
     assert service.find_user(hash_key(second)).id == user.id
 
-    command(monkeypatch, capsys, "disable", "张三")
+    command(monkeypatch, capsys, "disable", "alice")
     assert service.find_user(hash_key(second)) is None
     listing = command(monkeypatch, capsys, "list")
-    assert "张三 | user | 已停用" in listing and "mra_" not in listing
+    assert "alice | user | disabled" in listing and "mra_" not in listing
     service.close()
 
 
 def test_reviewer_role(path, monkeypatch, capsys):
-    command(monkeypatch, capsys, "add", "李四", "--role", "reviewer")
-    assert "李四 | reviewer | 有效" in command(monkeypatch, capsys, "list")
+    command(monkeypatch, capsys, "add", "carol", "--role", "reviewer")
+    assert "carol | reviewer | active" in command(monkeypatch, capsys, "list")
 
 
 @pytest.mark.parametrize("args, message", [
-    (("add", "张三"), "已经存在"),
-    (("add", " "), "不能为空"),
-    (("rotate", "nobody"), "没有名为"),
-    (("disable", "nobody"), "没有名为"),
+    (("add", "alice"), "already exists"),
+    (("add", " "), "must not be empty"),
+    (("rotate", "nobody"), "No user named"),
+    (("disable", "nobody"), "No user named"),
 ])
 def test_mistakes_are_explained(path, monkeypatch, capsys, args, message):
-    command(monkeypatch, capsys, "add", "张三")
+    command(monkeypatch, capsys, "add", "alice")
     with pytest.raises(SystemExit, match=message):
         command(monkeypatch, capsys, *args)

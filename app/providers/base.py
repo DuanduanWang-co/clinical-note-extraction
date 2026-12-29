@@ -1,10 +1,10 @@
-"""模型调用的统一接口。换模型只需新增一个实现，其他层不用改。"""
+"""Common interface for model calls. To switch models, add an implementation; other layers stay the same."""
 from dataclasses import dataclass
 from typing import Protocol
 
 
 class ProviderError(RuntimeError):
-    """模型不可用或没有返回可用内容。"""
+    """The model is unavailable or returned nothing usable."""
 
 
 @dataclass(frozen=True)
@@ -16,15 +16,15 @@ class Completion:
 
 
 class Provider(Protocol):
-    model: str  # 模型名称，和结果一起保存
+    model: str  # model name, stored with each result
 
     def complete(self, system: str, user: str) -> Completion:
-        """返回模型输出的 JSON 文本。"""
+        """Return the model's JSON output as text."""
         ...
 
 
 class Meter:
-    """包在任意 Provider 外面，累计一次流程里的调用次数和 token。"""
+    """Wraps any Provider and adds up the calls and tokens of one run."""
 
     def __init__(self, provider: Provider):
         self.provider = provider

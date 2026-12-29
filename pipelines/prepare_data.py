@@ -1,8 +1,8 @@
-"""准备评测数据：读取 → 校验 → 转换 → 写入 JSONL。
+"""Prepare evaluation data: read -> validate -> convert -> write JSONL.
 
-用法：python -m pipelines.prepare_data
+Usage: python -m pipelines.prepare_data
 
-只要有一条错误就不写任何文件，避免用有问题的标注算指标。
+Any error stops all writing, so metrics are never computed from broken annotations.
 """
 import argparse
 import json
@@ -21,33 +21,33 @@ CATEGORIES = {
     "Medication": "medication",
     "Sign_symptom": "problem",
 }
-# 检查和化验：数据集有标注，但不属于诊断或异常，抽到时不算对也不算错
+# Tests and lab values: annotated, but not problems, so extracting them is neither right nor wrong
 IGNORED_LABELS = {"Diagnostic_procedure": "tests", "Lab_value": "values"}
-# 影响指标的标签；其他标签有问题只警告
+# Labels that affect the metrics; problems with other labels are only warnings
 SCORED_LABELS = {*CATEGORIES, *IGNORED_LABELS, "History", "Family_history"}
 
 
-# ---------- 读取 ----------
+# ---------- Read ----------
 
 def read_documents(source: Path) -> tuple[dict, list]:
-    """返回 ({编号: (原文, 标注)}, 错误列表)。"""
+    """Return ({id: (text, annotations)}, errors)."""
     texts = {p.stem: p for p in source.rglob("*.txt")}
     anns = {p.stem: p for p in source.rglob("*.ann")}
-    errors = [f"{doc}: 缺少 .ann 文件" for doc in sorted(texts.keys() - anns.keys())]
-    errors += [f"{doc}: 缺少 .txt 文件" for doc in sorted(anns.keys() - texts.keys())]
+    errors = [f"{doc}: missing .ann file" for doc in sorted(texts.keys() - anns.keys())]
+    errors += [f"{doc}: missing .txt file" for doc in sorted(anns.keys() - texts.keys())]
     documents = {}
     for doc in sorted(texts.keys() & anns.keys()):
         try:
             documents[doc] = (texts[doc].read_text(encoding="utf-8"), anns[doc].read_text(encoding="utf-8"))
         except UnicodeDecodeError as error:
-            errors.append(f"{doc}: 不是 UTF-8 编码（{error.reason}）")
+            errors.append(f"{doc}: not UTF-8 ({error.reason})")
     return documents, errors
 
 
 def parse_ann(ann: str) -> tuple[dict, dict, set]:
-    """解析 brat 标注，返回 (实体, 事件指向的实体, 被否定的编号)。
+    """Parse brat annotations into (entities, event targets, negated ids).
 
-    实体为 {编号: (标签, [(起, 止), ...], 文字)}，不连续的实体有多段。
+    Entities are {id: (label, [(start, end), ...], text)}; discontinuous ones have several pieces.
     """
     spans, events, negated = {}, {}, set()
     for line in ann.split("\n"):
@@ -65,49 +65,51 @@ def parse_ann(ann: str) -> tuple[dict, dict, set]:
     return spans, events, negated
 
 
-# ---------- 校验 ----------
+# ---------- Validate ----------
 
 def validate(text: str, ann: str) -> tuple[list, list]:
-    """检查单篇文档，返回 (错误, 警告)。"""
+    """Check one document and return (errors, warnings)."""
     if not text.strip():
-        return ["原文为空"], []
+        return ["the text is empty"], []
     try:
         spans, events, negated = parse_ann(ann)
     except (IndexError, ValueError) as error:
-        return [f"标注格式无法解析（{error}）"], []
+        return [f"cannot parse the annotations ({error})"], []
 
     errors, warnings = [], []
     for key, (label, pieces, expected) in spans.items():
         actual = " ".join(text[start:end] for start, end in pieces)
         if actual != expected:
             target = errors if label in SCORED_LABELS else warnings
-            target.append(f"{key} {label} 与原文位置不符：标注 {expected!r}，原文 {actual!r}")
+            target.append(f"{key} {label} does not match the text: annotated {expected!r}, found {actual!r}")
     for key, target_key in events.items():
         if target_key not in spans:
-            errors.append(f"{key} 指向不存在的实体 {target_key}")
+            errors.append(f"{key} points to missing entity {target_key}")
     for key in sorted(negated):
         if key not in spans and key not in events:
-            errors.append(f"否定标记指向不存在的 {key}")
+            errors.append(f"negation points to missing {key}")
     if not any(label in CATEGORIES for label, _, _ in spans.values()):
-        warnings.append("没有任何可计分的标注")
+        warnings.append("no scored annotations")
     return errors, warnings
 
 
 def find_duplicates(documents: dict) -> list:
-    """正文相同的文档会让开发集和测试集互相泄漏。"""
+    """Documents with the same text would leak between the dev and test sets."""
     seen, errors = {}, []
     for doc, (text, _) in documents.items():
         body = " ".join(text.split())
         if body and body in seen:
-            errors.append(f"{doc}: 正文与 {seen[body]} 重复")
+            errors.append(f"{doc}: same text as {seen[body]}")
         seen.setdefault(body, doc)
     return errors
 
 
-# ---------- 转换 ----------
+# ---------- Convert ----------
 
 def load_gold(ann: str) -> list:
-    """转成 {category, name, status, start, end} 列表，保留每一次出现，去重由评测负责。"""
+    """Convert to a list of {category, name, status, start, end}.
+
+    Keeps every mention; evaluation removes duplicates."""
     spans, events, negated = parse_ann(ann)
     negated_spans = {events.get(target, target) for target in negated}
     bounds = [(label, pieces[0][0], pieces[-1][1]) for label, pieces, _ in spans.values()]
@@ -134,7 +136,7 @@ def load_gold(ann: str) -> list:
 
 
 def load_ignored(ann: str) -> dict:
-    """返回 {"tests": 检查项目, "values": 结果值}，各自去重。"""
+    """Return {"tests": test names, "values": lab values}, each without duplicates."""
     spans, _, _ = parse_ann(ann)
     return {
         kind: list(dict.fromkeys(text for name, _, text in spans.values() if name == label))
@@ -143,7 +145,7 @@ def load_ignored(ann: str) -> dict:
 
 
 def split_ids(ids) -> dict:
-    """固定划分。改动这里会让新旧评测结果无法比较。"""
+    """Fixed split. Changing it makes old and new results incomparable."""
     ids = sorted(ids)
     random.Random(42).shuffle(ids)
     result, begin = {}, 0
@@ -153,7 +155,7 @@ def split_ids(ids) -> dict:
     return result
 
 
-# ---------- 写入 ----------
+# ---------- Write ----------
 
 def write_jsonl(path: Path, records: list) -> None:
     with path.open("w", encoding="utf-8", newline="\n") as file:
@@ -162,7 +164,7 @@ def write_jsonl(path: Path, records: list) -> None:
 
 
 def prepare(source: Path, output: Path) -> dict:
-    """跑完整流程，返回报告。有错误时 report["errors"] 非空，且不写数据文件。"""
+    """Run every step and return a report. On errors, report["errors"] is non-empty and no data is written."""
     documents, errors = read_documents(source)
     warnings = []
     errors += find_duplicates(documents)
@@ -172,7 +174,7 @@ def prepare(source: Path, output: Path) -> dict:
         warnings += [f"{doc}: {message}" for message in doc_warnings]
     needed = sum(SPLIT_SIZES.values())
     if len(documents) < needed:
-        errors.append(f"只有 {len(documents)} 篇有效文档，划分至少需要 {needed} 篇")
+        errors.append(f"only {len(documents)} valid documents, the split needs at least {needed}")
 
     report = {"documents": len(documents), "errors": errors, "warnings": warnings, "splits": {}}
     if errors:
@@ -205,16 +207,18 @@ def main() -> None:
     args = parser.parse_args()
 
     report = prepare(args.source, args.output)
-    print(f"读取 {report['documents']} 篇，错误 {len(report['errors'])}，警告 {len(report['warnings'])}")
+    print(f"Read {report['documents']} documents, {len(report['errors'])} errors, "
+          f"{len(report['warnings'])} warnings")
     for message in report["warnings"]:
-        print(f"[警告] {message}")
+        print(f"[warning] {message}")
     for message in report["errors"]:
-        print(f"[错误] {message}")
+        print(f"[error] {message}")
     if report["errors"]:
-        sys.exit("校验未通过，没有写入任何数据。")
+        sys.exit("Validation failed. No data was written.")
     for name, stats in report["splits"].items():
-        print(f"{name}: {stats['documents']} 篇，类别 {stats['category']}，状态 {stats['status']}")
-    print(f"已写入 {args.output}")
+        print(f"{name}: {stats['documents']} documents, categories {stats['category']}, "
+              f"statuses {stats['status']}")
+    print(f"Wrote {args.output}")
 
 
 if __name__ == "__main__":

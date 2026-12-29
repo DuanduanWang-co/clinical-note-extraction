@@ -1,10 +1,11 @@
-"""抽取流程，main.py 和 evaluate.py 共用。
+"""Extraction workflow shared by main.py and evaluate.py.
 
-run     单次：抽取 → 依据核查
-refine  在已有结果上：只重问核查不合格的条目（最多两轮）→ 仍不合格的转人工
+run     one pass: extract -> check evidence
+refine  on an existing result: re-ask only about failed items (up to two rounds) -> human review
 
-补漏（修正前再问一次有没有遗漏）默认关闭，用 recall=True 打开：开发集上补出的条目
-只有不到一半是对的，用药召回率没有提升。打开时，补漏得到的条目一律转人工。
+Recall (asking once for missed items before revising) is off by default; turn it on with recall=True. On the
+dev set under half of the recalled items were right and medication recall did not improve. When it is on,
+recalled items always go to human review.
 """
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -28,7 +29,7 @@ class CheckedItem:
     item: Item
     verdict: Verdict
     origin: Origin = "extract"
-    original_name: str | None = None  # 修正前的名称，没修正过则为 None
+    original_name: str | None = None  # name before revision, None if never revised
 
     @property
     def failed(self) -> bool:
@@ -45,8 +46,8 @@ class ExtractionResult:
     prompt_tokens: int
     completion_tokens: int
     calls: int = 1
-    dropped: list[CheckedItem] = field(default_factory=list)  # 依据是编造的，且模型同意删除
-    notices: list[str] = field(default_factory=list)          # 没能完成的步骤，整篇需要人工看
+    dropped: list[CheckedItem] = field(default_factory=list)  # made-up evidence, and the model agreed to drop
+    notices: list[str] = field(default_factory=list)          # unfinished steps; the whole note needs review
 
     @property
     def needs_review(self) -> bool:
@@ -58,7 +59,7 @@ def check(items: list[Item], note: str, origin: Origin = "extract") -> list[Chec
 
 
 def unique(items: list[CheckedItem]) -> list[CheckedItem]:
-    """类别、名称、状态都相同时只留一条，优先留通过核查的，其次留先出现的。"""
+    """Keep one item per category, name and status: one that passed if possible, else the first."""
     kept: dict[tuple, CheckedItem] = {}
     for checked in items:
         key = (checked.item.category, normalize(checked.item.name), checked.item.status)
@@ -75,7 +76,7 @@ def run(provider: Provider, note: str, prompt: str) -> ExtractionResult:
 
 def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Prompts,
            recall: bool = False) -> ExtractionResult:
-    """后续步骤失败时保留已有结果并写入 notices，不会让整篇作废。"""
+    """If a later step fails, keep the results so far and add a notice instead of losing the whole note."""
     meter = Meter(provider)
     items, dropped, notices = list(base.items), list(base.dropped), list(base.notices)
 
@@ -84,12 +85,12 @@ def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Promp
             known = [checked.item for checked in items]
             items += check(find_missed(meter, note, known, prompts.extract, prompts.recall), note, "recall")
         except ProviderError as error:
-            notices.append(f"补漏未完成：{error}")
+            notices.append(f"Recall not completed: {error}")
     items = unique(items)
 
-    confirmed: set[int] = set()  # 模型坚持原样的条目，不再重问，直接转人工
+    confirmed: set[int] = set()  # items the model insists on; do not ask again, send to a human
     current = dict(enumerate(items))
-    rejected: dict[int, str] = {}  # 被拒绝的修正及原因，下一轮告诉模型
+    rejected: dict[int, str] = {}  # rejected fixes and why, told to the model next round
     for _ in range(MAX_REVISIONS):
         problems = {key: (checked.item, PROBLEMS[checked.verdict] + rejected.get(key, ""))
                     for key, checked in current.items() if checked.failed and key not in confirmed}
@@ -98,7 +99,7 @@ def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Promp
         try:
             revisions = revise(meter, note, problems, prompts.extract, prompts.revise)
         except ProviderError as error:
-            notices.append(f"修正未完成：{error}")
+            notices.append(f"Revision not completed: {error}")
             break
         for key, revision in revisions.items():
             checked = current[key]
@@ -112,7 +113,7 @@ def refine(provider: Provider, note: str, base: ExtractionResult, prompts: Promp
             elif revision.action == "drop" and checked.verdict == "not_found":
                 dropped.append(current.pop(key))
             else:
-                confirmed.add(key)  # keep；或者依据真实存在却要删除，交给人判断
+                confirmed.add(key)  # kept, or a drop despite real evidence: let a human decide
 
     return ExtractionResult(
         items=unique(list(current.values())),

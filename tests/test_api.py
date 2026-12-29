@@ -20,7 +20,7 @@ FOUND = json.dumps({"items": [
 
 
 class BlockedProvider:
-    """收到放行信号之前一直不返回，用来模拟很慢的模型。"""
+    """Does not return until released, to imitate a slow model."""
     model = "blocked"
 
     def __init__(self):
@@ -32,8 +32,8 @@ class BlockedProvider:
         return Completion(FOUND)
 
 
-def body(note: str = NOTE, language: str = "en") -> dict:
-    return {"note": note, "language": language}
+def body(note: str = NOTE) -> dict:
+    return {"note": note}
 
 
 def finish(client: TestClient, job_id: str) -> dict:
@@ -43,7 +43,7 @@ def finish(client: TestClient, job_id: str) -> dict:
         if job["finished_at"]:
             return job
         time.sleep(0.01)
-    raise AssertionError("任务没有在 5 秒内完成")
+    raise AssertionError("The job did not finish within 5 seconds")
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def store(tmp_path):
 
 
 def login(store: Store, name: str = "alice", role: str = "user") -> dict:
-    """返回带密钥的请求头；使用者已存在时换一把新密钥。"""
+    """Return headers with a key; rotates the key if the user exists."""
     key = new_key()
     if name in [user.name for user in store.users()]:
         store.set_key(name, hash_key(key))
@@ -94,12 +94,11 @@ def test_item_without_evidence_needs_review(store):
     assert result["needs_review"] and result["items"][0]["needs_review"]
 
 
-@pytest.mark.parametrize("language", CURRENT)
-def test_language_selects_prompt(language, store):
+def test_current_prompt_is_used(store):
     provider = FakeProvider(FOUND)
     client = connect(provider, store)
-    finish(client, client.post(URL, json=body(language=language)).json()["id"])
-    assert provider.calls[0] == (load_prompt(CURRENT[language][0]), NOTE)
+    finish(client, client.post(URL, json=body()).json()["id"])
+    assert provider.calls[0] == (load_prompt(CURRENT[0]), NOTE)
 
 
 def test_slow_model_does_not_block_other_requests(store):
@@ -115,14 +114,14 @@ def test_slow_model_does_not_block_other_requests(store):
 
 
 def test_model_failure_is_reported(store):
-    job = run(store, ProviderError("调用 DeepSeek 失败"))
-    assert (job["status"], job["error"], job["result"]) == ("failed", "调用 DeepSeek 失败", None)
+    job = run(store, ProviderError("DeepSeek call failed"))
+    assert (job["status"], job["error"], job["result"]) == ("failed", "DeepSeek call failed", None)
 
 
 def test_unexpected_error_hides_note_and_worker_survives(caplog, store):
     client = connect(FakeProvider(ValueError(NOTE), FOUND), store, workers=1)
     job = finish(client, client.post(URL, json=body()).json()["id"])
-    assert (job["status"], job["error"]) == ("failed", "内部错误")
+    assert (job["status"], job["error"]) == ("failed", "Internal error")
     assert "ValueError" in caplog.text and NOTE not in caplog.text
     assert finish(client, client.post(URL, json=body()).json()["id"])["status"] == "succeeded"
 
@@ -131,7 +130,7 @@ def test_full_queue_is_rejected(store):
     provider = BlockedProvider()
     client = connect(provider, store, workers=1, max_waiting=1)
     client.post(URL, json=body())
-    assert provider.started.wait(5)  # 第一个在执行，第二个在排队
+    assert provider.started.wait(5)  # the first is running, the second waits
     assert client.post(URL, json=body()).status_code == 202
     response = client.post(URL, json=body())
     assert response.status_code == 503 and response.headers["retry-after"] == "60"
@@ -141,8 +140,7 @@ def test_full_queue_is_rejected(store):
 @pytest.mark.parametrize("payload", [
     body(note=" \n"),
     body(note="x" * (MAX_NOTE_LENGTH + 1)),
-    body(language="fr"),
-    {"note": NOTE},
+    {},
     {**body(), "unknown": 1},
 ])
 def test_invalid_request_is_rejected_without_calling_model(payload, store):
@@ -153,7 +151,7 @@ def test_invalid_request_is_rejected_without_calling_model(payload, store):
 
 def test_validation_error_does_not_echo_note(store):
     client = connect(FakeProvider(), store)
-    response = client.post(URL, json={"note": [NOTE], "language": "en"})
+    response = client.post(URL, json={"note": [NOTE]})
     assert response.status_code == 422 and NOTE not in response.text
 
 
@@ -170,14 +168,14 @@ def test_finished_result_survives_restart(tmp_path):
 def test_restart_resumes_queued_but_not_interrupted(store):
     login(store)
     alice = store.users()[0].id
-    interrupted, queued = store.add(NOTE, "en", alice), store.add(NOTE, "en", alice)
+    interrupted, queued = store.add(NOTE, alice), store.add(NOTE, alice)
     store.start(interrupted, "fake", {})
     provider = FakeProvider(FOUND)
     client = connect(provider, store)
     assert finish(client, queued)["status"] == "succeeded"
     job = finish(client, interrupted)
-    assert job["status"] == "failed" and "重新提交" in job["error"]
-    assert len(provider.calls) == 1  # 中断的任务没有再次调用模型
+    assert job["status"] == "failed" and "submit it again" in job["error"]
+    assert len(provider.calls) == 1  # the interrupted job did not call the model again
 
 
 def test_worker_survives_database_error(store, monkeypatch, caplog):
@@ -188,13 +186,13 @@ def test_worker_survives_database_error(store, monkeypatch, caplog):
 
     with monkeypatch.context() as patch:
         patch.setattr(store, "succeed", broken)
-        assert finish(client, client.post(URL, json=body()).json()["id"])["error"] == "内部错误"
+        assert finish(client, client.post(URL, json=body()).json()["id"])["error"] == "Internal error"
     assert NOTE not in caplog.text
     assert finish(client, client.post(URL, json=body()).json()["id"])["status"] == "succeeded"
 
 
 def test_unencodable_note_is_rejected(store):
-    raw = '{"note": "bad \\ud800", "language": "en"}'
+    raw = '{"note": "bad \\ud800"}'
     response = connect(FakeProvider(), store).post(
         URL, content=raw, headers={"Content-Type": "application/json"})
     assert response.status_code == 422
@@ -210,7 +208,7 @@ def test_unknown_id_is_not_found(store):
 def test_valid_key_is_required(store, headers):
     provider = FakeProvider(FOUND)
     client = TestClient(create_app(provider, store), headers=headers)
-    job_id = store.add(NOTE, "en", None)
+    job_id = store.add(NOTE, None)
     for response in (client.post(URL, json=body()), client.get(f"{URL}/{job_id}"), client.get(f"{URL}/nope")):
         assert response.status_code == 401 and response.headers["www-authenticate"] == "Bearer"
     assert store.queued() == [job_id] and provider.calls == []
@@ -218,7 +216,7 @@ def test_valid_key_is_required(store, headers):
 
 
 def test_every_route_except_health_requires_key(store):
-    """以后新增接口忘了加鉴权时，这里会失败。"""
+    """Fails if a new route is added without authentication."""
     paths = TestClient(create_app(FakeProvider(), store)).get("/openapi.json").json()["paths"]
     open_paths = [path for path, methods in paths.items()
                   for route in methods.values() if not route.get("security")]
@@ -240,7 +238,7 @@ def test_user_sees_only_own_results_and_reviewer_sees_all(store):
 
 def test_result_without_owner_is_only_for_reviewer(store):
     client = connect(FakeProvider(), store)
-    job_id = store.add(NOTE, "en", None)
+    job_id = store.add(NOTE, None)
     assert client.get(f"{URL}/{job_id}").status_code == 404
     assert client.get(f"{URL}/{job_id}", headers=login(store, "carol", "reviewer")).status_code == 200
 
@@ -252,5 +250,5 @@ def test_disable_and_rotate_take_effect_immediately(store):
     store.disable_user("alice")
     assert client.get(f"{URL}/{job_id}").status_code == 401
     renewed = login(store)
-    assert client.get(f"{URL}/{job_id}").status_code == 401  # 旧密钥仍然无效
-    assert client.get(f"{URL}/{job_id}", headers=renewed).status_code == 200  # 归属不变
+    assert client.get(f"{URL}/{job_id}").status_code == 401  # the old key still fails
+    assert client.get(f"{URL}/{job_id}", headers=renewed).status_code == 200  # ownership is unchanged

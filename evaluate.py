@@ -1,4 +1,4 @@
-"""在 MACCROBAT 上评测。用法：python evaluate.py --limit 1"""
+"""Evaluate on MACCROBAT. Usage: python evaluate.py --limit 1"""
 import argparse
 import json
 import sys
@@ -17,20 +17,20 @@ from app.workflows.extraction import CheckedItem, ExtractionResult, check, refin
 from pipelines.prepare_data import CATEGORIES, PROCESSED, SPLIT_SIZES
 
 OUTPUT = Path("outputs")
-# 数据集和模型对“疾病”“异常发现”的划分不一致，合并计分
+# The dataset and the model split diseases and abnormal findings differently, so score them together
 PREDICTED = {"diagnosis": "problem", "abnormal_finding": "problem", "medication": "medication"}
-# 改动补漏、修正的提示词或流程后要换编号，否则会读到旧流程的缓存
+# Change this when the recall or revision prompts or workflow change, or stale caches will be read
 AGENT = "agent2"
 PROMPTS = {"v1": "extraction_en_v1", "v2": "extraction_en_v2"}
 
 
 def agent_version(recall: bool) -> str:
-    """带补漏和不带补漏的结果分开存放。"""
+    """Keep results with and without recall apart."""
     return AGENT if recall else f"{AGENT}-norecall"
 
 
 def term(name: str) -> str:
-    """用于比较的名称：归一化，并把最后一个词的常见复数还原。"""
+    """Name used for comparison: normalized, with a common plural ending removed from the last word."""
     words = normalize(name).split()
     if words:
         last = words[-1]
@@ -42,29 +42,31 @@ def term(name: str) -> str:
 
 
 def dedupe(items: list) -> list:
-    """类别、名称、状态都相同的条目只算一次。"""
+    """Count items with the same category, name and status once."""
     return list({(i["category"], term(i["name"]), i["status"]): i for i in items}.values())
 
 
 def load_records(split: str) -> list:
-    """读取 pipelines.prepare_data 生成的评测数据。"""
+    """Read the evaluation data written by pipelines.prepare_data."""
     path = PROCESSED / f"{split}.jsonl"
     if not path.exists():
-        sys.exit(f"没有找到 {path}，请先运行 python -m pipelines.prepare_data")
+        sys.exit(f"{path} not found. Run python -m pipelines.prepare_data first.")
     with path.open(encoding="utf-8") as file:
         return [json.loads(line) for line in file]
 
 
 def related(a: str, b: str) -> bool:
-    """名称相同，或一方完整包含另一方。"""
+    """Same name, or one fully contains the other."""
     a, b = term(a), term(b)
     return contains(a, b) or contains(b, a)
 
 
 def is_ignored(item: dict, gold: list, ignored: dict) -> bool:
-    """未匹配的条目是否其实是检查或化验。与诊断/异常答案也沾边的不算，仍计为多抽。
+    """Whether an unmatched item is really a test or lab item.
 
-    结果值多是 enlarged、positive 这类通用词，必须完全同名，否则会误排除真正的多抽。
+    If it also relates to a gold problem, it still counts as extra.
+
+    Lab values are often generic words like enlarged or positive, so they must match exactly.
     """
     if item["category"] != "problem":
         return False
@@ -75,7 +77,7 @@ def is_ignored(item: dict, gold: list, ignored: dict) -> bool:
 
 
 def match(gold: list, predicted: list) -> list:
-    """一对一匹配：类别相同且名称互相包含。优先名称完全一致，其次状态一致。"""
+    """One-to-one matching on category and related names. Prefers exact names, then equal status."""
     pairs, used_gold, used_pred = [], set(), set()
     for exact, same_status in ((True, True), (True, False), (False, True), (False, False)):
         for i, p in enumerate(predicted):
@@ -93,14 +95,14 @@ def match(gold: list, predicted: list) -> list:
 
 @cache
 def get_provider(offline: bool) -> DeepSeekProvider:
-    """只有缓存没命中才会走到这里。"""
+    """Only reached when the cache misses."""
     if offline:
-        raise ProviderError("没有缓存，离线模式不调用模型")
+        raise ProviderError("Not cached, and offline mode does not call the model")
     return DeepSeekProvider(load_settings())
 
 
 def predict(doc: str, note: str, version: str, fresh: bool, offline: bool = False) -> ExtractionResult:
-    """运行抽取流程并缓存模型结果；依据核查不缓存，每次重新计算。"""
+    """Run extraction and cache the model output. Evidence checks are recomputed every time."""
     path = OUTPUT / "cache" / f"{version}_{doc}.json"
     if path.exists() and not fresh:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -115,7 +117,7 @@ def predict(doc: str, note: str, version: str, fresh: bool, offline: bool = Fals
 
 def predict_agent(doc: str, note: str, version: str, fresh: bool, offline: bool = False,
                   recall: bool = False) -> ExtractionResult:
-    """在单次抽取的缓存上继续修正（和补漏），两种流程的差别就只来自后续步骤。"""
+    """Continue from the cached single pass, so any difference comes only from the later steps."""
     path = OUTPUT / "cache" / f"{version}-{agent_version(recall)}_{doc}.json"
     if path.exists() and not fresh:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -135,7 +137,7 @@ def predict_agent(doc: str, note: str, version: str, fresh: bool, offline: bool 
         return [{"item": c.item.model_dump(), "origin": c.origin, "original_name": c.original_name}
                 for c in rows]
 
-    if not result.notices:  # 中途失败的结果不缓存，下次重跑
+    if not result.notices:  # do not cache unfinished results
         save(path, {"items": dump(result.items), "dropped": dump(result.dropped),
                     "usage": [result.prompt_tokens, result.completion_tokens, result.calls]})
     return result
@@ -152,13 +154,14 @@ def main() -> None:
     parser.add_argument("--split", choices=list(SPLIT_SIZES), default="dev")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--prompt", choices=list(PROMPTS), default="v2")
-    parser.add_argument("--fresh", action="store_true", help="忽略缓存，重新调用模型")
-    parser.add_argument("--agent", action="store_true", help="启用修正和转人工")
-    parser.add_argument("--recall", action="store_true", help="在 --agent 的基础上再启用补漏（默认关闭）")
-    parser.add_argument("--offline", action="store_true", help="只用缓存，保证不产生费用")
+    parser.add_argument("--fresh", action="store_true", help="ignore the cache and call the model again")
+    parser.add_argument("--agent", action="store_true", help="enable revision and human review")
+    parser.add_argument("--recall", action="store_true",
+                        help="with --agent, also ask for missed items (off by default)")
+    parser.add_argument("--offline", action="store_true", help="use the cache only, guaranteed free")
     args = parser.parse_args()
     if args.recall and not args.agent:
-        parser.error("--recall 需要和 --agent 一起使用")
+        parser.error("--recall requires --agent")
     run_one = partial(predict_agent, recall=args.recall) if args.agent else predict
 
     documents = load_records(args.split)[: args.limit]
@@ -167,11 +170,11 @@ def main() -> None:
     total, records = Counter(), []
     for document in documents:
         doc, note, gold = document["id"], document["text"], dedupe(document["gold"])
-        print(f"处理 {doc} ...", flush=True)
+        print(f"Processing {doc} ...", flush=True)
         try:
             result = run_one(doc, note, args.prompt, args.fresh, args.offline)
         except Exception as error:
-            print(f"{doc} 失败：{error}")
+            print(f"{doc} failed: {error}")
             total["failed"] += 1
             continue
 
@@ -208,7 +211,7 @@ def main() -> None:
         ignored = [p for p in extra if is_ignored(p, gold, document["ignored"])]
         total["problem.ignored"] += len(ignored)
         if args.agent:
-            # 检查/化验不算对也不算错，不参与下面的比例
+            # Tests and lab items are neither right nor wrong, so leave them out below
             for i, p in enumerate(predicted):
                 if p in ignored:
                     continue
@@ -229,29 +232,29 @@ def main() -> None:
     def ratio(a: str, b: str) -> str:
         return f"{total[a] / total[b]:.1%} ({total[a]}/{total[b]})" if total[b] else "-"
 
-    print(f"文档数 {len(records)}，失败 {total['failed']}")
+    print(f"Documents {len(records)}, failed {total['failed']}")
     for c in sorted(set(CATEGORIES.values())):
-        print(f"{c}: 准确率 {ratio(c + '.hit', c + '.pred')}，召回率 {ratio(c + '.hit', c + '.gold')}")
+        print(f"{c}: precision {ratio(c + '.hit', c + '.pred')}, recall {ratio(c + '.hit', c + '.gold')}")
     total["problem.pred_adjusted"] = total["problem.pred"] - total["problem.ignored"]
-    print(f"problem 排除检查/化验 {total['problem.ignored']} 条后: "
-          f"准确率 {ratio('problem.hit', 'problem.pred_adjusted')}")
-    print(f"状态正确率（仅匹配上的条目） {ratio('status.hit', 'status.pairs')}")
-    print(f"否认识别（仅匹配上的条目）: 准确率 {ratio('neg.hit', 'neg.pred')}，"
-          f"召回率 {ratio('neg.hit', 'neg.gold')}")
-    print(f"无依据比例 {ratio('not_found', 'items')}")
+    print(f"problem excluding {total['problem.ignored']} test/lab items: "
+          f"precision {ratio('problem.hit', 'problem.pred_adjusted')}")
+    print(f"Status accuracy (matched items only) {ratio('status.hit', 'status.pairs')}")
+    print(f"Negation (matched items only): precision {ratio('neg.hit', 'neg.pred')}, "
+          f"recall {ratio('neg.hit', 'neg.gold')}")
+    print(f"Without evidence {ratio('not_found', 'items')}")
     if args.agent:
-        print(f"自动通过的条目：准确率 {ratio('passed.hit', 'passed.pred')}")
-        print(f"核查不合格、转人工：准确率 {ratio('failed.hit', 'failed.pred')}")
+        print(f"Passed automatically: precision {ratio('passed.hit', 'passed.pred')}")
+        print(f"Failed the check, sent to review: precision {ratio('failed.hit', 'failed.pred')}")
         if args.recall:
-            print(f"补漏新增、转人工：准确率 {ratio('recall.hit', 'recall.pred')}")
-        print(f"删除 {total['dropped']} 条，流程未完成 {total['incomplete']} 篇，"
-              f"调用模型 {total['calls']} 次")
-    print(f"token 用量：输入 {total['prompt_tokens']}，输出 {total['completion_tokens']}")
+            print(f"Recalled, sent to review: precision {ratio('recall.hit', 'recall.pred')}")
+        print(f"Dropped {total['dropped']}, unfinished documents {total['incomplete']}, "
+              f"model calls {total['calls']}")
+    print(f"Tokens: input {total['prompt_tokens']}, output {total['completion_tokens']}")
 
     suffix = f"-{agent_version(args.recall)}" if args.agent else ""
     report = OUTPUT / f"{args.split}_{args.prompt}{suffix}_errors.json"
     report.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"错误明细：{report}")
+    print(f"Error details: {report}")
 
 
 if __name__ == "__main__":
