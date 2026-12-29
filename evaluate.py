@@ -10,13 +10,14 @@ from pathlib import Path
 from app.core.config import load_settings
 from app.core.prompts import load_prompt, load_prompts
 from app.providers.base import ProviderError
-from app.providers.deepseek import DeepSeekProvider
+from app.providers.chat import ChatProvider
 from app.schema import Item
 from app.services.verification import contains, normalize
 from app.workflows.extraction import CheckedItem, ExtractionResult, check, refine, run
 from pipelines.prepare_data import CATEGORIES, PROCESSED, SPLIT_SIZES
 
 OUTPUT = Path("outputs")
+MODEL = "deepseek"  # other models get their own folder in outputs, so results never mix
 # The dataset and the model split diseases and abnormal findings differently, so score them together
 PREDICTED = {"diagnosis": "problem", "abnormal_finding": "problem", "medication": "medication"}
 # Change this when the recall or revision prompts or workflow change, or stale caches will be read
@@ -30,7 +31,7 @@ def agent_version(recall: bool) -> str:
 
 
 def to_scored(item: Item) -> dict:
-    """Convert to the dataset's labels. It has no suspected status and annotates those as present."""
+    """Convert to the dataset's labels. Its UNCERTAIN marks are not used, so suspected counts as present."""
     status = "present" if item.status == "suspected" else item.status
     return {**item.model_dump(), "category": PREDICTED[item.category], "status": status}
 
@@ -100,11 +101,12 @@ def match(gold: list, predicted: list) -> list:
 
 
 @cache
-def get_provider(offline: bool) -> DeepSeekProvider:
+def get_provider(offline: bool) -> ChatProvider:
     """Only reached when the cache misses."""
     if offline:
         raise ProviderError("Not cached, and offline mode does not call the model")
-    return DeepSeekProvider(load_settings())
+    settings = load_settings()
+    return ChatProvider(settings.model(MODEL), settings)
 
 
 def predict(doc: str, note: str, version: str, fresh: bool, offline: bool = False) -> ExtractionResult:
@@ -155,6 +157,7 @@ def save(path: Path, data: dict) -> None:
 
 
 def main() -> None:
+    global MODEL, OUTPUT
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", choices=list(SPLIT_SIZES), default="dev")
@@ -165,13 +168,16 @@ def main() -> None:
     parser.add_argument("--recall", action="store_true",
                         help="with --agent, also ask for missed items (off by default)")
     parser.add_argument("--offline", action="store_true", help="use the cache only, guaranteed free")
+    parser.add_argument("--model", choices=[model.id for model in load_settings().models], default=MODEL)
     args = parser.parse_args()
+    if args.model != MODEL:
+        MODEL, OUTPUT = args.model, OUTPUT / args.model
     if args.recall and not args.agent:
         parser.error("--recall requires --agent")
     run_one = partial(predict_agent, recall=args.recall) if args.agent else predict
 
     documents = load_records(args.split)[: args.limit]
-    OUTPUT.mkdir(exist_ok=True)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
 
     total, records = Counter(), []
     for document in documents:

@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from app.core.config import Settings
+from app.core.config import DEEPSEEK, Settings
 from app.core.prompts import load_prompt
 from app.providers.base import Completion, ProviderError
-from app.providers.deepseek import DeepSeekProvider
+from app.providers.chat import ChatProvider
 from app.providers.fake import FakeProvider
 from app.services.extraction import InvalidOutput
 from app.workflows.extraction import run
@@ -54,11 +54,12 @@ def test_gives_up_after_repeated_bad_output():
 
 def test_missing_api_key_is_reported():
     with pytest.raises(ProviderError, match="DEEPSEEK_API_KEY"):
-        DeepSeekProvider(Settings())
+        ChatProvider(DEEPSEEK, Settings())
 
 
 def test_api_key_is_not_printed():
-    assert "secret" not in repr(Settings(api_key="secret"))
+    config = DEEPSEEK.with_key("secret")
+    assert "secret" not in repr(Settings((config,))) + config.model_dump_json()
 
 
 @pytest.mark.parametrize("name", ["extraction_en_v1", "extraction_en_v2", "extraction_en_v3"])

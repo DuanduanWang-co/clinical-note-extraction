@@ -4,12 +4,15 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.providers.base import Meter
 from app.repositories.store import Action, Job, JobStatus, Review, Role, State, StoredItem, Summary
-from app.schema import Category, Item, Status
+from app.schema import Category, Condition, Item, Status
+from app.services.answering import NoteAnswer, Outcome, SearchResult
 from app.services.verification import Verdict, find_spans
 from app.workflows.extraction import Origin
 
 MAX_NOTE_LENGTH = 20_000
+MAX_QUESTION_LENGTH = 500
 
 
 class ExtractionRequest(BaseModel):
@@ -54,9 +57,24 @@ class ReviewIn(BaseModel):
         return self
 
 
+class QuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
+
+
 class UserOut(BaseModel):
     name: str
     role: Role
+
+
+class ModelOut(BaseModel):
+    id: str
+    label: str
+    model: str
+    host: str = Field(description="Where notes and questions are sent")
+    needs_key: bool = Field(description="False for a local model without keys")
+    has_shared_key: bool = Field(description="If false, send your own key in X-Model-Key")
 
 
 class ItemContent(BaseModel):
@@ -77,16 +95,20 @@ class ItemOut(ItemContent):
     state: State
     current: ItemContent
     spans: list[tuple[int, int]] = Field(description="Where the current evidence appears in the note")
+    mentions: list[tuple[int, int]] = Field(description="Where the current name appears in that evidence")
     reviewed_by: str | None
     reviewed_at: datetime | None
 
     @classmethod
     def build(cls, stored: StoredItem, note: str) -> Self:
         checked, review = stored.checked, stored.review
+        spans = find_spans(note, stored.current.evidence)
+        mentions = [(start + a, start + b) for start, end in spans
+                    for a, b in find_spans(note[start:end], stored.current.name)]
         return cls(**checked.item.model_dump(), id=stored.id, verdict=checked.verdict, origin=checked.origin,
                    original_name=checked.original_name, needs_review=checked.needs_review, state=stored.state,
                    current=ItemContent(**stored.current.model_dump()),
-                   spans=find_spans(note, stored.current.evidence),
+                   spans=spans, mentions=mentions,
                    reviewed_by=review.reviewer if review else None,
                    reviewed_at=review.created_at if review else None)
 
@@ -152,6 +174,12 @@ class DetailOut(JobOut):
     result: ResultOut | None
 
 
+class FoundOut(BaseModel):
+    category: Category
+    name: str
+    status: Status
+
+
 class SummaryOut(BaseModel):
     id: str
     status: JobStatus
@@ -159,15 +187,81 @@ class SummaryOut(BaseModel):
     created_at: datetime
     excerpt: str
     items: int
+    found: list[FoundOut] = Field(description="What was extracted, after any review")
     pending: int
     review_complete: bool
 
     @classmethod
     def build(cls, s: Summary) -> Self:
         return cls(id=s.id, status=s.status, submitted_by=s.owner_name, created_at=s.created_at,
-                   excerpt=s.excerpt, items=s.items, pending=s.pending, review_complete=s.complete)
+                   excerpt=s.excerpt, items=len(s.found), pending=s.pending, review_complete=s.complete,
+                   found=[FoundOut(category=i.category, name=i.name, status=i.status) for i in s.found])
 
 
 class ListOut(BaseModel):
     total: int
     extractions: list[SummaryOut]
+
+
+class UsageOut(BaseModel):
+    model: str
+    calls: int
+    prompt_tokens: int
+    completion_tokens: int
+
+    @classmethod
+    def build(cls, meter: Meter) -> Self:
+        return cls(model=meter.model, calls=meter.calls, prompt_tokens=meter.prompt_tokens,
+                   completion_tokens=meter.completion_tokens)
+
+
+class QuoteOut(BaseModel):
+    text: str
+    spans: list[tuple[int, int]] = Field(description="Where the quote appears in the note")
+
+
+class AnswerOut(BaseModel):
+    outcome: Outcome = Field(description="untraceable: a quote was not in the note, answer withheld")
+    answer: str
+    quotes: list[QuoteOut]
+    usage: UsageOut
+
+    @classmethod
+    def build(cls, answer: NoteAnswer, meter: Meter, note: str) -> Self:
+        return cls(outcome=answer.outcome, answer=answer.answer, usage=UsageOut.build(meter),
+                   quotes=[QuoteOut(text=quote, spans=find_spans(note, quote)) for quote in answer.quotes])
+
+
+class MatchOut(BaseModel):
+    id: str
+    excerpt: str
+    items: list[ItemContent]
+
+
+class CountOut(BaseModel):
+    name: str
+    notes: int
+    names: list[str] = Field(description="The names counted together")
+
+
+class SearchOut(BaseModel):
+    kind: Literal["find", "count", "unsupported"]
+    reason: str
+    conditions: list[Condition] = Field(description="How the question was read; a note must meet all")
+    count_category: Category | None
+    searched: int = Field(description="Number of finished notes searched")
+    matches: list[MatchOut]
+    counts: list[CountOut]
+    notices: list[str]
+    usage: UsageOut
+
+    @classmethod
+    def build(cls, result: SearchResult, meter: Meter, searched: int) -> Self:
+        search = result.search
+        return cls(kind=search.kind, reason=search.reason, conditions=search.conditions,
+                   count_category=search.count_category, searched=searched, notices=result.notices,
+                   matches=[MatchOut(id=m.id, excerpt=m.excerpt,
+                                     items=[ItemContent(**i.model_dump()) for i in m.items])
+                            for m in result.matches],
+                   counts=[CountOut(name=c.name, notes=c.notes, names=c.names) for c in result.counts],
+                   usage=UsageOut.build(meter))

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from app.core.config import load_settings
 from app.core.prompts import CURRENT, load_prompts
-from app.providers.deepseek import DeepSeekProvider
+from app.providers.chat import ChatProvider
 from app.workflows.extraction import run_agent
 
 LABELS = {"verified": "[verified]", "review": "[review]", "not_found": "[no evidence]"}
@@ -17,10 +17,12 @@ def main() -> None:
     parser.add_argument("path", nargs="?", default="data/sample_note.txt")
     parser.add_argument("--recall", action="store_true",
                         help="ask for missed items (off by default; always sent to review)")
+    settings = load_settings()
+    parser.add_argument("--model", choices=[model.id for model in settings.models], default="deepseek")
     args = parser.parse_args()
     note = Path(args.path).read_text(encoding="utf-8")
 
-    provider = DeepSeekProvider(load_settings())
+    provider = ChatProvider(settings.model(args.model), settings)
     prompts = load_prompts(*CURRENT)
     result = run_agent(provider, note, prompts, args.recall)
     for checked in result.items:

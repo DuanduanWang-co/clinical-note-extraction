@@ -16,6 +16,7 @@ from typing import Literal
 from uuid import uuid4
 
 from app.schema import Item
+from app.services.answering import NoteItems
 from app.workflows.extraction import CheckedItem, ExtractionResult
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
@@ -99,6 +100,10 @@ MIGRATIONS = [
     CREATE INDEX reviews_extraction ON reviews (extraction_id);
     CREATE INDEX reviews_item ON reviews (item_id);
     """,
+    """
+    ALTER TABLE extractions ADD COLUMN model_id TEXT;
+    ALTER TABLE extractions ADD COLUMN own_key INTEGER NOT NULL DEFAULT 0
+    """,
 ]
 
 
@@ -128,6 +133,8 @@ class Job:
     model: str | None = None                  # model and prompt versions actually used, for traceability
     prompts: dict[str, str] | None = None
     result: ExtractionResult | None = None
+    model_id: str | None = None               # model asked for, None for the default
+    own_key: bool = False                     # the key itself is never stored
 
 
 @dataclass(frozen=True)
@@ -170,7 +177,7 @@ class Summary:
     owner_name: str | None
     created_at: datetime
     excerpt: str = field(repr=False)
-    items: int
+    found: list[Item] = field(repr=False)  # current items, without dropped and removed ones
     pending: int
     complete: bool
 
@@ -245,11 +252,12 @@ class Store:
                     db.execute(statement)
             db.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
 
-    def add(self, note: str, owner_id: int | None) -> str:
+    def add(self, note: str, owner_id: int | None, model_id: str | None = None, own_key: bool = False) -> str:
         job_id = str(uuid4())
         with self._transaction() as db:
-            db.execute("INSERT INTO extractions (id, note, owner_id, status, created_at) "
-                       "VALUES (?, ?, ?, 'queued', ?)", (job_id, note, owner_id, now()))
+            db.execute("INSERT INTO extractions (id, note, owner_id, model_id, own_key, status, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, 'queued', ?)",
+                       (job_id, note, owner_id, model_id, own_key, now()))
         return job_id
 
     def get(self, job_id: str) -> Job | None:
@@ -273,7 +281,8 @@ class Store:
                    created_at=datetime.fromisoformat(row["created_at"]), owner_id=row["owner_id"],
                    owner_name=row["owner_name"], started_at=when(row["started_at"]),
                    finished_at=when(row["finished_at"]), error=row["error"], model=row["model"],
-                   prompts=json.loads(row["prompts"]) if row["prompts"] else None, result=result)
+                   prompts=json.loads(row["prompts"]) if row["prompts"] else None, result=result,
+                   model_id=row["model_id"], own_key=bool(row["own_key"]))
 
     def queued(self) -> list[str]:
         """Ids of waiting jobs, oldest first."""
@@ -356,13 +365,36 @@ class Store:
             rows = db.execute(
                 f"SELECT e.id, e.status, e.created_at, substr(e.note, 1, 160) AS excerpt, "
                 f"u.name AS owner_name, "
-                f"(SELECT COUNT(*) FROM items i WHERE i.extraction_id = e.id AND i.dropped = 0) AS items, "
                 f"({PENDING}) AS pending, {COMPLETE} AS complete "
                 f"FROM extractions e LEFT JOIN users u ON u.id = e.owner_id {where} "
                 f"ORDER BY e.seq DESC LIMIT :limit OFFSET :offset", values).fetchall()
+            found = self._current_items(db, [r["id"] for r in rows])
         return [Summary(id=r["id"], status=r["status"], owner_name=r["owner_name"], excerpt=r["excerpt"],
-                        created_at=datetime.fromisoformat(r["created_at"]), items=r["items"],
+                        created_at=datetime.fromisoformat(r["created_at"]), found=found[r["id"]],
                         pending=r["pending"], complete=bool(r["complete"])) for r in rows], total
+
+    def library(self, owner_id: int | None) -> list[NoteItems]:
+        """The current items of every finished note, newest first. owner_id None means everyone's."""
+        with self._transaction() as db:
+            rows = db.execute("SELECT id, substr(note, 1, 160) AS excerpt FROM extractions "
+                              "WHERE status = 'succeeded' AND (:owner IS NULL OR owner_id = :owner) "
+                              "ORDER BY seq DESC", {"owner": owner_id}).fetchall()
+            found = self._current_items(db, [r["id"] for r in rows])
+        return [NoteItems(r["id"], r["excerpt"], found[r["id"]]) for r in rows]
+
+    @staticmethod
+    def _current_items(db: sqlite3.Connection, ids: list[str]) -> dict[str, list[Item]]:
+        """Items after any review, without dropped and removed ones."""
+        found = {job_id: [] for job_id in ids}
+        for i in db.execute("SELECT i.*, r.action, r.content FROM items i LEFT JOIN reviews r ON r.id = "
+                            "(SELECT MAX(id) FROM reviews WHERE item_id = i.id) "
+                            "WHERE i.extraction_id IN (SELECT value FROM json_each(?)) ORDER BY i.id",
+                            (json.dumps(ids),)):
+            kept = i["action"] in ("confirm", "edit", "add") or not i["dropped"]
+            if kept and i["action"] != "remove":
+                found[i["extraction_id"]].append(
+                    Item.model_validate_json(i["content"]) if i["action"] == "edit" else to_checked(i).item)
+        return found
 
     def review_state(self, job_id: str) -> tuple[list[StoredItem], list[Review]]:
         """Every item with its latest decision, and the full history, oldest first."""

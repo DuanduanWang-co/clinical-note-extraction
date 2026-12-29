@@ -174,3 +174,34 @@ def test_me_and_pages(clients):
     assert page.status_code == 200 and "default-src 'self'" in page.headers["content-security-policy"]
     assert clients["rita"].get("/v1/me").headers["cache-control"] == "no-store"
     assert "content-security-policy" not in clients["rita"].get("/docs").headers
+
+
+def test_mentions_mark_the_name_only_inside_its_evidence(store, clients):
+    note = "Fever yesterday. Today he has fever."
+    alice = next(u.id for u in store.users() if u.name == "alice")
+    job_id = store.add(note, alice)
+    store.succeed(job_id, ExtractionResult(
+        items=[checked("fever", "has fever"), checked("high temperature", "has fever", "review")],
+        prompt_tokens=1, completion_tokens=1))
+    named, unnamed = clients["alice"].get(f"{URL}/{job_id}").json()["result"]["items"]
+    assert named["mentions"] == [[30, 35]] and unnamed["mentions"] == []
+
+
+def test_list_shows_what_was_extracted_after_review(clients, job_id):
+    rita = clients["rita"]
+    result = rita.get(f"{URL}/{job_id}").json()["result"]
+    aspirin, pupils = result["items"]
+
+    def found():
+        summary = rita.get(URL).json()["extractions"][0]
+        assert summary["items"] == len(summary["found"])
+        return [(i["category"], i["name"], i["status"]) for i in summary["found"]]
+
+    assert [name for _, name, _ in found()] == ["aspirin", "dilated pupils"]
+    decide(rita, job_id, aspirin, "remove")
+    decide(rita, job_id, pupils, "edit", {**NEW, "name": "no fever"})
+    decide(rita, job_id, result["dropped"][0], "confirm")
+    assert found() == [("abnormal_finding", "no fever", "negated"), ("abnormal_finding", "cough", "present")]
+    decide(rita, job_id, aspirin, "reset")
+    decide(rita, job_id, result["dropped"][0], "reset")
+    assert [name for _, name, _ in found()] == ["aspirin", "no fever"]

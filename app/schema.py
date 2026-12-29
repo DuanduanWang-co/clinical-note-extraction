@@ -41,3 +41,48 @@ class Revision(BaseModel):
 
 class Revisions(BaseModel):
     revisions: list[Revision]
+
+
+class Answer(BaseModel):
+    """The model's answer about one note."""
+    answerable: bool
+    answer: str = ""
+    quotes: list[str] = []
+
+    @model_validator(mode="after")
+    def answer_needs_quotes(self) -> Self:
+        if self.answerable and not (self.answer.strip() and any(quote.strip() for quote in self.quotes)):
+            raise ValueError("an answer requires text and at least one quote")
+        return self
+
+
+class Condition(BaseModel):
+    label: str
+    names: list[str] = []
+    category: Category | None = None  # set when every item of the category fits
+    statuses: list[Status] = ["present", "suspected", "history"]
+    match: Literal["has", "lacks"] = "has"
+
+
+class Group(BaseModel):
+    """Different names for the same thing, counted as one."""
+    label: str
+    names: list[str]
+
+
+class Search(BaseModel):
+    """A question about many notes, turned into a search that a program can run."""
+    kind: Literal["find", "count", "unsupported"]
+    reason: str = ""
+    conditions: list[Condition] = []
+    count_category: Category | None = None
+    count_statuses: list[Status] = ["present", "suspected", "history"]
+    count_groups: list[Group] = []
+
+    @model_validator(mode="after")
+    def complete(self) -> Self:
+        if self.kind == "find" and not self.conditions:
+            raise ValueError("find requires at least one condition")
+        if self.kind == "count" and self.count_category is None:
+            raise ValueError("count requires count_category")
+        return self

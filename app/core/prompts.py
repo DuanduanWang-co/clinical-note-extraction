@@ -9,6 +9,7 @@ from app.core.config import ROOT
 PROMPTS = ROOT / "configs" / "prompts"
 # Versions in use: extraction, recall, revision
 CURRENT = ("extraction_en_v2", "recall_en_v2", "revise_en_v2")
+QUESTIONS = ("answer_en_v1", "search_en_v2")  # about one note, across notes
 
 
 @dataclass(frozen=True)

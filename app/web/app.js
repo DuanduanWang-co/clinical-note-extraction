@@ -1,9 +1,14 @@
 // Review pages. All note text is inserted as text, never as HTML.
-const CATEGORIES = ["diagnosis", "medication", "allergy", "abnormal_finding"];
-const STATUSES = ["present", "suspected", "negated", "history", "family"];
+const CATEGORIES = {
+  diagnosis: "Diagnoses", medication: "Medications", allergy: "Allergies", abnormal_finding: "Abnormal findings",
+};
+// In display order
+const STATUSES = {
+  present: "Present", suspected: "Suspected", history: "Past", family: "Family history", negated: "Absent",
+};
 const PAGE = 20;
 const STATES = {
-  pending: ["To review", "warn"], auto: ["Passed check", ""], confirmed: ["Confirmed", "good"],
+  pending: ["Check this", "warn"], auto: ["", ""], confirmed: ["Confirmed", "good"],
   edited: ["Edited", "good"], added: ["Added", "good"], removed: ["Removed", ""], dropped: ["Dropped by model", ""],
 };
 const ACTIONS = {
@@ -15,9 +20,13 @@ const main = document.getElementById("main");
 const message = document.getElementById("message");
 let user = null;
 let timer = null;
+let models = [];
 let live = false; // whether the page shows work in progress and should refresh itself
 let visit = 0; // increases on every navigation, so late replies for an old page are ignored
-let filter = { unreviewed: true, offset: 0 };
+let filter = { unreviewed: false, offset: 0 };
+let only = null; // the one category shown on a note, or null for all
+let askAll = null; // question box of the list; kept, with its answer, until signing out
+let showQuote = null; // shades a quote in the open note
 
 // ---------- Helpers ----------
 
@@ -32,7 +41,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-const words = (value) => value.replaceAll("_", " ");
+const byStatus = (a, b) => Object.keys(STATUSES).indexOf(a.status) - Object.keys(STATUSES).indexOf(b.status);
 const time = (value) => new Date(value).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
 
 function say(text = "") {
@@ -42,6 +51,7 @@ function say(text = "") {
 
 async function api(path, body) {
   const options = { headers: { Authorization: `Bearer ${sessionStorage.getItem("key") ?? ""}` } };
+  if (path.endsWith("/questions")) Object.assign(options.headers, modelHeaders()); // the only calls that use a model
   if (body !== undefined) {
     options.method = "POST";
     options.headers["Content-Type"] = "application/json";
@@ -67,8 +77,10 @@ async function api(path, body) {
 // ---------- Sign in ----------
 
 function signOut() {
-  sessionStorage.removeItem("key");
+  sessionStorage.clear();
+  settings.close();
   user = null;
+  askAll = null;
   showLogin();
 }
 
@@ -98,10 +110,185 @@ function showLogin() {
 }
 
 async function start() {
-  user = await api("/me");
+  [user, models] = await Promise.all([api("/me"), api("/models")]);
+  showModel();
   document.getElementById("who").textContent = `${user.name} (${user.role})`;
   document.getElementById("top").hidden = false;
   await route();
+}
+
+// ---------- Model settings ----------
+
+const settings = document.getElementById("settings");
+const keyName = (model) => `model-key-${model.id}`;
+const modelName = (model) => `model-name-${model.id}`;
+const ownKey = (model) => sessionStorage.getItem(keyName(model)) ?? "";
+const currentModel = () => models.find((m) => m.id === sessionStorage.getItem("model")) ?? models[0];
+const keyMissing = (model) => model.needs_key && !model.has_shared_key && !ownKey(model);
+
+function modelHeaders() {
+  const model = currentModel();
+  const headers = { "X-Model": model.id };
+  if (ownKey(model)) {
+    headers["X-Model-Key"] = ownKey(model);
+    headers["X-Model-Name"] = sessionStorage.getItem(modelName(model)) ?? model.model;
+  }
+  return headers;
+}
+
+function showModel() {
+  const model = currentModel();
+  const key = ownKey(model) ? ", your key" : keyMissing(model) ? ", key needed" : "";
+  document.getElementById("model").textContent = `Model: ${model.label}${key}`;
+}
+
+function openSettings() {
+  let model = currentModel();
+  const choice = el("select", { name: "model", onchange: () => {
+    model = models.find((m) => m.id === choice.value);
+    show();
+  } }, ...models.map((m) => el("option", { value: m.id, selected: m.id === model.id }, m.label)));
+  const key = el("input", { type: "password", name: "model-key", autocomplete: "off", maxLength: 300,
+    oninput: () => { name.disabled = !key.value.trim(); } });
+  const keyLabel = el("label", {}, "Your own API key", key);
+  const name = el("input", { name: "model-name", autocomplete: "off", spellcheck: false, maxLength: 100 });
+  const about = el("p", { className: "soft" });
+  const problem = el("p", { className: "why", role: "alert" });
+  const show = () => {
+    keyLabel.hidden = !model.needs_key;
+    key.value = ownKey(model);
+    name.value = (ownKey(model) && sessionStorage.getItem(modelName(model))) || model.model;
+    name.disabled = !key.value;
+    problem.textContent = "";
+    about.textContent = !model.needs_key ? "This model needs no key."
+      : model.has_shared_key ? "A key is optional. Without it, the shared key is used."
+        : "A key is required. There is no shared key for this provider.";
+    if (model.needs_key) about.append(" The model name can only be changed with your own key.");
+    about.append(` Notes and questions are sent to ${model.host}.`);
+  };
+  const save = (event) => {
+    event.preventDefault();
+    const value = key.value.trim();
+    if (value && !/^[\x21-\x7e]+$/.test(value)) {
+      problem.textContent = "That is not an API key.";
+      return;
+    }
+    const wanted = name.value.trim() || model.model;
+    if (!/^[\x21-\x7e]+$/.test(wanted)) {
+      problem.textContent = "That is not a model name.";
+      return;
+    }
+    if (model.needs_key && !model.has_shared_key && !value) {
+      problem.textContent = `Enter an API key for ${model.label}.`;
+      return;
+    }
+    if (value) sessionStorage.setItem(keyName(model), value);
+    else sessionStorage.removeItem(keyName(model));
+    if (value && wanted !== model.model) sessionStorage.setItem(modelName(model), wanted);
+    else sessionStorage.removeItem(modelName(model));
+    sessionStorage.setItem("model", model.id);
+    showModel();
+    say();
+    settings.close();
+  };
+  settings.replaceChildren(el("form", { onsubmit: save },
+    el("h2", { id: "settings-title" }, "Model for questions"),
+    el("label", {}, "Provider", choice), keyLabel, el("label", {}, "Model name", name), about, problem,
+    el("p", { className: "soft" }, "The key stays in this browser tab until you close it or sign out. It is sent with each question and never stored by the service."),
+    el("div", { className: "bar" }, el("button", { className: "primary" }, "Save"),
+      el("button", { type: "button", onclick: () => settings.close() }, "Cancel"))));
+  show();
+  settings.showModal();
+}
+
+settings.addEventListener("close", () => settings.replaceChildren()); // do not leave the key in the page
+
+// ---------- Questions ----------
+
+function questionBox(title, hint, path, render) {
+  const input = el("input", { name: "question", required: true, maxLength: 500, placeholder: hint, ariaLabel: title,
+    autocomplete: "off" });
+  const button = el("button", { className: "primary" }, "Ask");
+  const reply = el("div", { className: "reply", "aria-live": "polite" });
+  const submit = async (event) => {
+    event.preventDefault();
+    const question = input.value.trim();
+    if (!question || button.disabled) return;
+    say();
+    if (keyMissing(currentModel())) {
+      openSettings();
+      return;
+    }
+    button.disabled = true;
+    reply.replaceChildren(el("p", { className: "soft" }, "Looking for the answer…"));
+    try {
+      const answer = await api(path, { question });
+      reply.replaceChildren(el("p", { className: "asked" }, question), ...render(answer));
+    } catch (error) {
+      reply.replaceChildren();
+      say(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return el("section", { className: "ask" }, el("h2", {}, title),
+    el("form", { onsubmit: submit }, input, button), reply);
+}
+
+function noteAnswer(a) {
+  if (a.outcome === "not_in_note") return [el("p", {}, "The note does not answer this question.")];
+  if (a.outcome === "untraceable") {
+    return [el("p", { className: "why" },
+      "The model gave an answer, but its quotes are not in the note, so the answer is not shown.")];
+  }
+  return [
+    el("p", { className: "answer" }, a.answer),
+    el("p", { className: "soft" }, "Check it against the note. Select a quote to find it:"),
+    ...a.quotes.map((quote) => el("button", {
+      type: "button", className: "quote", onclick: () => showQuote?.(quote.spans),
+    }, quote.text)),
+  ];
+}
+
+const chip = (item) => el("span", { className: `chip ${item.category}` }, item.name,
+  item.status === "present" ? "" : el("small", {}, ` ${STATUSES[item.status].toLowerCase()}`));
+
+function searchAnswer(a) {
+  const parts = [];
+  const plural = (n) => (n === 1 ? "note" : "notes");
+  if (a.kind === "unsupported") {
+    parts.push(el("p", {}, "This cannot be answered from the extracted items. ", a.reason),
+      el("p", { className: "soft" }, "Open a note to ask about its full text."));
+    return parts;
+  }
+  if (a.kind === "find") {
+    parts.push(el("p", { className: "answer" }, `${a.matches.length} of ${a.searched} ${plural(a.searched)}`));
+  } else {
+    parts.push(el("p", { className: "answer" }, `${CATEGORIES[a.count_category]} by number of notes`),
+      el("p", { className: "soft" }, `Counted in ${a.matches.length} of ${a.searched} ${plural(a.searched)}. The model decides which names mean the same thing.`));
+  }
+  for (const c of a.conditions) {
+    const looked = c.category ? `any of ${CATEGORIES[c.category].toLowerCase()}` : c.names.join(", ") || "no extracted name fits";
+    parts.push(el("p", { className: "soft" }, el("strong", {}, `${c.match === "has" ? "With" : "Without"} ${c.label}: `),
+      `${looked} (${c.statuses.map((s) => STATUSES[s].toLowerCase()).join(", ")})`));
+  }
+  parts.push(...a.notices.map((notice) => el("p", { className: "why" }, notice)));
+  if (a.kind === "count") {
+    const most = a.counts[0]?.notes ?? 1;
+    parts.push(el("ol", { className: `counts ${a.count_category}` }, ...a.counts.slice(0, 15).map((c) => {
+      const bar = el("i", {});
+      bar.style.width = `${(100 * c.notes) / most}%`;
+      return el("li", {}, el("span", {}, c.name,
+        c.names.length > 1 ? el("small", { className: "soft" }, ` (${c.names.join(", ")})`) : ""), el("span", { className: "track" }, bar), el("b", {}, String(c.notes)));
+    })));
+    if (a.counts.length > 15) parts.push(el("p", { className: "soft" }, `${a.counts.length - 15} more names not shown.`));
+    return parts;
+  }
+  parts.push(el("ul", { className: "matches" }, ...a.matches.map((match) => el("li", {},
+    el("a", { href: `#/note/${match.id}` }, `${match.excerpt.trim().slice(0, 110)}…`),
+    el("dl", {}, ...match.items.map((item) => el("div", {}, el("dt", {}, chip(item)), el("dd", {}, item.evidence))))))));
+  parts.push(el("p", { className: "soft" }, "Based on extracted items. Notes where the model missed something are not found."));
+  return parts;
 }
 
 // ---------- List ----------
@@ -120,33 +307,59 @@ async function showList() {
   const page = (label, offset, enabled) => el("button", {
     disabled: !enabled, onclick: () => { filter.offset = offset; route(); },
   }, label);
-  const rows = extractions.map((e) => el("tr", {},
-    el("td", {}, el("a", { href: `#/note/${e.id}` }, e.excerpt.trim() + (e.excerpt.length >= 160 ? "…" : ""))),
-    el("td", {}, progress(e)),
-    el("td", { className: "nowrap" }, e.status === "succeeded" ? String(e.items) : "–"),
-    el("td", {}, e.submitted_by ?? "–"),
-    el("td", { className: "nowrap" }, time(e.created_at))));
 
-  main.replaceChildren(
+  askAll ??= questionBox("Ask across all notes", "Which notes mention hypertension and a blood thinner?",
+    "/questions", searchAnswer);
+  let holder = main.querySelector(".list");
+  if (!holder || !askAll.isConnected) { // on a refresh the box stays in place, so typing is not interrupted
+    holder = el("div", { className: "list" });
+    main.replaceChildren(askAll, holder);
+  }
+  holder.replaceChildren(
     el("div", { className: "bar" },
-      el("h1", {}, "Notes"), tab("To review", true), tab("All", false), el("span", { className: "grow" }),
+      el("h1", {}, "Extracted information"), tab("All notes", false), tab("Not signed off", true),
+      el("span", { className: "grow" }),
       total > PAGE ? el("span", { className: "soft" },
         `${filter.offset + 1}–${Math.min(filter.offset + PAGE, total)} of ${total}`) : null,
       total > PAGE ? page("Previous", Math.max(0, filter.offset - PAGE), filter.offset > 0) : null,
       total > PAGE ? page("Next", filter.offset + PAGE, filter.offset + PAGE < total) : null),
-    el("div", { className: "table" }, rows.length
-      ? el("table", {},
-        el("thead", {}, el("tr", {}, ...["Note", "Progress", "Items", "Submitted by", "Submitted"]
-          .map((title) => el("th", { scope: "col" }, title)))),
-        el("tbody", {}, ...rows))
-      : el("p", { className: "empty" }, filter.unreviewed ? "Nothing to review." : "No notes yet.")));
+    ...extractions.map(summary),
+    extractions.length ? "" : el("p", { className: "empty" },
+      filter.unreviewed ? "Every note is signed off." : "No notes yet."));
+}
+
+function summary(e) {
+  return el("article", { className: "summary" },
+    el("div", { className: "title" },
+      el("a", { href: `#/note/${e.id}` }, e.excerpt.trim() + (e.excerpt.length >= 160 ? "…" : "")), progress(e)),
+    e.status === "succeeded"
+      ? el("dl", {}, ...Object.entries(CATEGORIES).map(([category, title]) => found(e, category, title))) : null,
+    el("p", { className: "soft" }, `Submitted by ${e.submitted_by ?? "unknown"}, ${time(e.created_at)}`));
+}
+
+// What the note says the patient has, had or may have. Absent items are only counted here.
+function found(e, category, title) {
+  const all = e.found.filter((item) => item.category === category).sort(byStatus);
+  const names = new Map();
+  for (const item of all) {
+    const key = item.name.toLowerCase();
+    if (item.status !== "negated" && !names.has(key)) names.set(key, item);
+  }
+  const absent = new Set(all.filter((item) => item.status === "negated").map((item) => item.name.toLowerCase())).size;
+  const shown = [...names.values()];
+  const more = [shown.length > 6 ? `+${shown.length - 6} more` : "", absent ? `${absent} absent` : ""].filter(Boolean);
+  return el("div", { className: category },
+    el("dt", {}, title),
+    el("dd", {},
+      ...shown.slice(0, 6).map(chip),
+      all.length ? el("span", { className: "soft" }, more.join(", ")) : el("span", { className: "soft" }, "None")));
 }
 
 function progress(e) {
   const [label, tone] = {
     queued: ["Waiting", ""], running: ["Extracting", ""], failed: ["Failed", "warn"],
-    succeeded: e.review_complete ? ["Reviewed", "good"]
-      : e.pending ? [`${e.pending} to review`, "warn"] : ["Ready to sign off", ""],
+    succeeded: e.review_complete ? ["Signed off", "good"]
+      : e.pending ? [`${e.pending} to check`, "warn"] : ["Ready to sign off", ""],
   }[e.status];
   return el("span", { className: `tag ${tone}` }, label);
 }
@@ -158,38 +371,100 @@ async function showNote(id) {
   const job = await api(`/extractions/${encodeURIComponent(id)}`);
   if (current !== visit) return;
   live = ["queued", "running"].includes(job.status);
-  renderNote(job, null);
+  let box = main.querySelector(".ask");
+  if (box?.dataset.note !== job.id) {
+    box = questionBox("Ask about this note", "Why was the medication changed?",
+      `/extractions/${encodeURIComponent(id)}/questions`, noteAnswer);
+    box.dataset.note = job.id;
+  }
+  renderNote(job, null, box);
 }
 
-function renderNote(job, selected) {
+function renderNote(job, selected, box) {
   const result = job.result;
   const canReview = user.role === "reviewer" && result !== null;
   const characters = Array.from(job.note); // the API counts Unicode characters, not UTF-16 units
   const note = el("div", { className: "note", tabIndex: 0, role: "region", ariaLabel: "Note" });
+  let quoted = []; // places of a quote chosen in an answer
   const cards = new Map();
+  const sections = new Map();
+  const tabs = new Map();
+  const everything = result ? [...result.items, ...result.dropped] : [];
+  const isLeftOut = (item) => ["removed", "dropped"].includes(item.state);
+  const kept = everything.filter((item) => !isLeftOut(item)).sort((a, b) => byStatus(a.current, b.current));
+  const leftOut = everything.filter(isLeftOut);
+  const pending = kept.filter((item) => item.state === "pending");
 
-  function highlight(spans, scroll) {
-    let position = 0;
+  // Colour every extracted name in the note, and shade the evidence of the selected item
+  function paint() {
+    const owner = new Array(characters.length).fill(null);
+    const places = kept.filter((item) => !only || item.current.category === only)
+      .flatMap((item) => item.mentions.map(([from, to]) => ({ item, from, to })))
+      .sort((a, b) => b.to - b.from - (a.to - a.from) || (b.item.id === selected) - (a.item.id === selected));
+    for (const place of places) {
+      if (owner.slice(place.from, place.to).every((other) => other === null)) owner.fill(place, place.from, place.to);
+    }
+    const shaded = new Array(characters.length).fill(false);
+    const chosen = everything.find((item) => item.id === selected);
+    for (const [from, to] of chosen?.spans ?? quoted) shaded.fill(true, from, to);
+
     const parts = [];
-    for (const [from, to] of spans) {
-      if (from < position) continue; // overlapping repeats
-      parts.push(characters.slice(position, from).join(""), el("mark", {}, characters.slice(from, to).join("")));
-      position = to;
+    for (let from = 0, to; from < characters.length; from = to) {
+      to = from + 1;
+      while (to < characters.length && owner[to] === owner[from] && shaded[to] === shaded[from]) to += 1;
+      const text = characters.slice(from, to).join("");
+      const item = owner[from]?.item;
+      if (item) {
+        const { category, status } = item.current;
+        parts.push(el("mark", {
+          className: `${category} ${status}${shaded[from] ? " shaded" : ""}`,
+          title: `${CATEGORIES[category]}: ${STATUSES[status].toLowerCase()}`, onclick: () => select(item, true),
+        }, text));
+      } else {
+        parts.push(shaded[from] ? el("span", { className: "shaded" }, text) : text);
+      }
     }
-    note.replaceChildren(...parts, characters.slice(position).join(""));
-    const first = note.querySelector("mark");
-    if (scroll && first) {
-      note.scrollTop += first.getBoundingClientRect().top - note.getBoundingClientRect().top - note.clientHeight / 3;
-    }
+    note.replaceChildren(...parts);
   }
 
-  function select(item) {
-    selected = item.id;
-    for (const [id, card] of cards) {
-      card.classList.toggle("selected", id === selected);
-      card.querySelector(".head").setAttribute("aria-pressed", String(id === selected));
+  function select(item, show = false) {
+    if (item.id !== selected && main.querySelector(".item form.edit") && formIsOpen()) return;
+    mark(item.id);
+    if (show) {
+      cards.get(item.id).scrollIntoView({ block: "nearest" });
+      return; // the reader is already looking at the right place in the note
     }
-    highlight(item.spans, true);
+    scrollToShaded();
+  }
+
+  function mark(id) {
+    selected = id;
+    for (const [key, card] of cards) {
+      card.classList.toggle("selected", key === selected);
+      card.querySelector(".head").setAttribute("aria-expanded", String(key === selected));
+    }
+    paint();
+  }
+
+  function scrollToShaded() {
+    const first = note.querySelector(".shaded");
+    if (first) note.scrollTop += first.getBoundingClientRect().top - note.getBoundingClientRect().top - note.clientHeight / 3;
+  }
+
+  showQuote = (spans) => {
+    if (main.querySelector(".item form.edit") && formIsOpen()) return;
+    quoted = spans;
+    mark(null);
+    scrollToShaded();
+    note.scrollIntoView({ block: "nearest" });
+  };
+
+  function showOnly(category) {
+    if (formIsOpen()) return;
+    only = only === category ? null : category;
+    for (const [key, section] of sections) section.hidden = Boolean(only) && key !== only;
+    for (const [key, button] of tabs) button.setAttribute("aria-pressed", String(key === only));
+    paint();
   }
 
   // Every action redraws the page, which would discard a form that is still open
@@ -212,17 +487,18 @@ function renderNote(job, selected) {
     try {
       const updated = await api(`/extractions/${job.id}${path}`, body);
       if (current !== visit) return;
-      renderNote(updated, keep);
+      renderNote(updated, keep, box);
       scrollTo(0, scroll);
     } catch (error) {
-      buttons.forEach((button) => { button.disabled = false; });
       say(error.message);
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
     }
   }
 
   function form(values, submitLabel, onsave, oncancel) {
-    const choice = (name, options) => el("select", { name },
-      ...options.map((option) => el("option", { value: option, selected: option === values[name] }, words(option))));
+    const choice = (name, options) => el("select", { name }, ...Object.entries(options)
+      .map(([value, label]) => el("option", { value, selected: value === values[name] }, label)));
     const evidence = el("textarea", { name: "evidence", required: true, value: values.evidence });
     const useSelection = () => {
       const selection = getSelection();
@@ -252,61 +528,79 @@ function renderNote(job, selected) {
           "Use selected text as evidence")));
   }
 
+  // One row; selecting it opens the evidence and the review actions
   function card(item) {
     const now = item.current;
     const [label, tone] = STATES[item.state];
     const decide = (action, content) =>
       send(`/items/${item.id}/review`, content ? { action, item: content } : { action }, item.id, Boolean(content));
-    const actions = el("div", { className: "actions" });
-    const node = el("div", { className: `item ${item.state}` },
-      el("button", { type: "button", className: "head", "aria-pressed": "false", onclick: () => select(item) },
-        el("span", { className: "name" }, now.name), el("span", {}, now.detail),
-        el("span", { className: "tags" }, el("span", { className: "tag" }, words(now.category)),
-          el("span", { className: "tag" }, now.status), el("span", { className: `tag ${tone}` }, label))),
-      el("p", {}, `“${now.evidence}”`));
-    if (item.state === "pending") node.append(el("p", { className: "why" }, reason(item)));
+    const body = el("div", { className: "body" }, el("blockquote", {}, now.evidence));
+    if (item.state === "pending") body.append(el("p", { className: "why" }, reason(item)));
     if (item.state === "edited") {
-      node.append(el("p", {}, `Model: ${[item.name, item.detail, words(item.category), item.status]
+      body.append(el("p", {}, `Model: ${[item.name, item.detail, CATEGORIES[item.category], STATUSES[item.status]]
         .filter(Boolean).join(", ")}`));
     }
-    if (item.reviewed_by && !["pending", "auto", "dropped"].includes(item.state)) {
-      node.append(el("p", {}, `${label} by ${item.reviewed_by}, ${time(item.reviewed_at)}`));
-    }
+    const decided = item.reviewed_by && !["pending", "auto", "dropped"].includes(item.state);
+    if (decided) body.append(el("p", {}, `${label} by ${item.reviewed_by}, ${time(item.reviewed_at)}`));
     if (canReview) {
+      const actions = el("div", { className: "actions" });
       const button = (text, onclick) => actions.append(el("button", { type: "button", onclick }, text));
-      const undecided = ["pending", "auto", "dropped"].includes(item.state);
-      if (undecided) button(item.state === "dropped" ? "Restore" : "Confirm", () => decide("confirm"));
+      if (!decided) button(item.state === "dropped" ? "Restore" : "Confirm", () => decide("confirm"));
       if (item.state !== "removed") {
         button("Edit", () => {
           if (formIsOpen()) return;
-          select(item);
           const edit = form(now, "Save", (content) => decide("edit", content), () => {
             edit.remove();
             actions.hidden = false;
           });
           actions.hidden = true;
-          node.append(edit);
+          body.append(edit);
           edit.elements.name.focus();
         });
         if (item.state !== "dropped") button("Remove", () => decide("remove"));
       }
-      if (!undecided && item.state !== "added") button("Undo", () => decide("reset"));
-      node.append(actions);
+      if (decided && item.state !== "added") button("Undo", () => decide("reset"));
+      body.append(actions);
     }
+    const node = el("li", { className: `item ${item.state} ${now.status}` },
+      el("button", { type: "button", className: "head", "aria-expanded": "false", onclick: () => select(item) },
+        el("span", { className: "name" }, now.name), el("span", { className: "detail" }, now.detail),
+        el("span", { className: "status" }, STATUSES[now.status]),
+        label ? el("span", { className: `tag ${tone}` }, label) : null),
+      body);
     cards.set(item.id, node);
     return node;
   }
 
   const list = el("div", { className: "items" });
-  const group = (title, items) => {
-    if (items.length) list.append(el("h2", {}, `${title} (${items.length})`), ...items.map(card));
-  };
   if (result) {
-    group("To review", result.items.filter((i) => i.state === "pending"));
-    group("Other items", result.items.filter((i) => i.state !== "pending"));
-    group("Dropped by the model", result.dropped);
-    if (!result.items.length && !result.dropped.length) list.append(el("p", { className: "empty" }, "No items found."));
+    if (pending.length) {
+      list.append(el("p", { className: "notice" },
+        `${pending.length} ${pending.length === 1 ? "item needs" : "items need"} a closer look. `,
+        el("button", { type: "button", onclick: () => {
+          if (formIsOpen()) return;
+          if (only) showOnly(only);
+          const next = pending[(pending.findIndex((item) => item.id === selected) + 1) % pending.length];
+          select(next);
+          cards.get(next.id).scrollIntoView({ block: "nearest" });
+        } }, "Show next")));
+    }
+    for (const [category, title] of Object.entries(CATEGORIES)) {
+      const items = kept.filter((item) => item.current.category === category);
+      const section = el("section", { className: category, hidden: Boolean(only) && only !== category },
+        el("h2", {}, title, el("span", {}, String(items.length))),
+        items.length ? el("ul", {}, ...items.map(card)) : el("p", { className: "none" }, "None found in this note."));
+      sections.set(category, section);
+      list.append(section);
+      tabs.set(category, el("button", {
+        type: "button", className: category, "aria-pressed": String(only === category), onclick: () => showOnly(category),
+      }, el("strong", {}, String(items.length)), ` ${title}`));
+    }
     if (canReview) list.append(addButton());
+    if (leftOut.length) {
+      list.append(el("details", { open: leftOut.some((item) => item.id === selected) },
+        el("summary", {}, `Left out (${leftOut.length})`), el("ul", {}, ...leftOut.map(card))));
+    }
     if (result.history.length) list.append(history(result));
   } else {
     list.append(el("p", { className: "empty" }, job.status === "failed"
@@ -317,10 +611,10 @@ function renderNote(job, selected) {
     const holder = el("div", {});
     const open = el("button", { type: "button", onclick: () => {
       if (formIsOpen()) return;
-      const blank = { name: "", detail: "", category: "diagnosis", status: "present", evidence: "" };
+      const blank = { name: "", detail: "", category: only ?? "diagnosis", status: "present", evidence: "" };
       const add = form(blank, "Add item", (content) => send("/items", content, null, true),
         () => holder.replaceChildren(open));
-      holder.replaceChildren(el("div", { className: "item" }, el("strong", {}, "New item"), add));
+      holder.replaceChildren(el("div", { className: "new" }, el("strong", {}, "New item"), add));
       add.elements.name.focus();
     } }, "Add a missed item");
     holder.append(open);
@@ -329,19 +623,23 @@ function renderNote(job, selected) {
 
   main.replaceChildren(
     el("div", { className: "bar" },
-      el("a", { href: "#/" }, "← Notes"),
+      el("a", { href: "#/" }, "← All notes"),
       el("span", { className: "soft" }, `Submitted by ${job.submitted_by ?? "unknown"}, ${time(job.created_at)}`),
       el("span", { className: "grow" }),
       result ? progress({ ...result, status: job.status }) : null,
       canReview && !result.review_complete ? el("button", {
         className: "primary", disabled: result.pending > 0, onclick: () => send("/complete", {}, selected),
-      }, "Complete review") : null),
+      }, "Sign off") : null),
     ...(result?.notices ?? []).map((notice) => el("p", { className: "notice" }, `${notice} Check the whole note.`)),
+    result ? el("div", { className: "legend", role: "group", ariaLabel: "Show one category" }, ...tabs.values()) : "",
+    result ? el("p", { className: "soft key" }, "Select a colour to show only that category. ",
+      el("mark", { className: "sample negated" }, "Dashed"), " means the note says the patient does not have it.") : "",
+    box,
     el("div", { className: "split" }, note, list));
 
-  const chosen = result && [...result.items, ...result.dropped].find((item) => item.id === selected);
+  const chosen = everything.find((item) => item.id === selected);
   if (chosen) select(chosen);
-  else highlight([], false);
+  else paint();
 }
 
 function reason(item) {
@@ -356,7 +654,7 @@ function history(result) {
     el("summary", {}, `History (${result.history.length})`),
     el("ol", { className: "history" }, ...result.history.map((h) => el("li", {},
       `${time(h.created_at)}: ${h.reviewer} ${ACTIONS[h.action]}${h.item_id ? ` “${names.get(h.item_id)}”` : ""}`,
-      h.action === "edit" ? ` to “${h.content.name}” (${h.content.status})` : ""))));
+      h.action === "edit" ? ` to “${h.content.name}” (${STATUSES[h.content.status].toLowerCase()})` : ""))));
 }
 
 // ---------- Navigation ----------
@@ -364,6 +662,7 @@ function history(result) {
 async function route() {
   if (!user) return;
   visit += 1;
+  only = null;
   clearInterval(timer);
   const id = location.hash.match(/^#\/note\/(.+)$/)?.[1];
   const show = () => (id ? showNote(decodeURIComponent(id)) : showList());
@@ -371,7 +670,7 @@ async function route() {
   try {
     await show();
   } catch (error) {
-    if (user) main.replaceChildren(el("p", {}, el("a", { href: "#/" }, "← Notes")));
+    if (user) main.replaceChildren(el("p", {}, el("a", { href: "#/" }, "← All notes")));
     say(error.message);
     return;
   }
@@ -386,6 +685,7 @@ async function route() {
   }, 5000);
 }
 
+document.getElementById("model").addEventListener("click", openSettings);
 document.getElementById("logout").addEventListener("click", () => { say(); signOut(); });
 addEventListener("hashchange", route);
 if (sessionStorage.getItem("key")) start().catch((error) => { if (!user) showLogin(); say(error.message); });

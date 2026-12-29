@@ -5,44 +5,51 @@ There is no HTTPS yet, so keys and notes travel in plain text: local use only, d
 """
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
 from app.api.models import (
+    AnswerOut,
     DetailOut,
     ExtractionRequest,
     ItemIn,
     JobOut,
     ListOut,
+    ModelOut,
+    QuestionIn,
     ResultOut,
     ReviewIn,
+    SearchOut,
     SummaryOut,
     UserOut,
 )
 from app.core.config import ROOT, load_settings
-from app.providers.base import Provider
-from app.providers.deepseek import DeepSeekProvider
+from app.providers.base import Provider, ProviderError
+from app.providers.catalog import Catalog, Choice, ModelUnavailable
 from app.repositories.store import Job, Store, User
 from app.schema import Item
 from app.services.auth import hash_key
 from app.services.verification import contains, verify
 from app.workflows.extraction import CheckedItem
 from app.workflows.jobs import Jobs, QueueFull
+from app.workflows.questions import Questions, TooManyQuestions
 
 DOCS = ("/docs", "/redoc", "/openapi.json")  # these pages load scripts from a CDN
 
 MAX_ID = 2**63 - 1  # largest integer SQLite can store
 
 
-def create_app(provider: Provider | None = None, store: Store | None = None, **limits: int) -> FastAPI:
-    # Build these at startup so a missing key, prompt file or database fails immediately
+def create_app(provider: Provider | None = None, store: Store | None = None, catalog: Catalog | None = None,
+               **limits: int) -> FastAPI:
+    # Build these at startup so a wrong model setting, prompt file or database fails immediately
     settings = load_settings()
-    provider = provider or DeepSeekProvider(settings)
+    catalog = catalog or (Catalog.only(provider) if provider else Catalog.from_settings(settings))
     store = store or Store(settings.database_path)
-    jobs = Jobs(provider, store, **limits)
+    jobs = Jobs(catalog, store, **limits)
+    questions = Questions()
     app = FastAPI(title="Clinical Note Extraction", version="0.1.0",
                   description="For learning and demonstration only, not for clinical decisions. "
                               "English notes only. Do not submit real patient data.")
@@ -52,6 +59,15 @@ def create_app(provider: Provider | None = None, store: Store | None = None, **l
         # The default error echoes the input; strip it so notes do not end up in the caller's logs
         details = [{"loc": d["loc"], "msg": d["msg"], "type": d["type"]} for d in error.errors()]
         return JSONResponse(status_code=422, content={"detail": details})
+
+    @app.exception_handler(TooManyQuestions)
+    def too_many_questions(request: Request, error: TooManyQuestions) -> JSONResponse:
+        return JSONResponse(status_code=503, headers={"Retry-After": "10"},
+                            content={"detail": "Too many questions at once, try again in a moment"})
+
+    @app.exception_handler(ProviderError)
+    def model_failed(request: Request, error: ProviderError) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"detail": str(error)})
 
     @app.middleware("http")
     async def add_headers(request: Request, call_next) -> Response:
@@ -75,6 +91,23 @@ def create_app(provider: Provider | None = None, store: Store | None = None, **l
         return user
 
     CurrentUser = Annotated[User, Depends(authenticate)]
+
+    def choose_model(
+            user: CurrentUser,  # checked first, so only signed-in callers learn about models
+            x_model: Annotated[str | None, Header(max_length=40, description="Id from /v1/models")] = None,
+            x_model_key: Annotated[str | None, Header(
+                max_length=300, pattern=r"^[\x21-\x7e]+$",
+                description="Your own API key for the model. For this request only, never stored")] = None,
+            x_model_name: Annotated[str | None, Header(
+                max_length=100, pattern=r"^[\x21-\x7e]+$",
+                description="Another model name at the same provider. Only with your own key")] = None,
+    ) -> Choice:
+        try:
+            return catalog.choose(x_model, x_model_key or "", x_model_name or "")
+        except ModelUnavailable as error:
+            raise HTTPException(400, str(error)) from None
+
+    ChosenModel = Annotated[Choice, Depends(choose_model)]
 
     def visible_job(job_id: str, user: CurrentUser) -> Job:
         """Same answer for someone else's id and an unknown id, so existence is not revealed."""
@@ -113,11 +146,18 @@ def create_app(provider: Provider | None = None, store: Store | None = None, **l
     def me(user: CurrentUser) -> UserOut:
         return UserOut(name=user.name, role=user.role)
 
+    @app.get("/v1/models")
+    def models(user: CurrentUser) -> list[ModelOut]:
+        """Models to choose from with the X-Model header; the first is the default."""
+        return [ModelOut(id=m.id, label=m.label, model=m.model, host=m.host, needs_key=m.needs_key,
+                         has_shared_key=m.id in catalog.shared) for m in catalog.models]
+
     @app.post("/v1/extractions", status_code=202)
-    def submit(request: ExtractionRequest, response: Response, user: CurrentUser) -> JobOut:
+    def submit(request: ExtractionRequest, response: Response, user: CurrentUser,
+               choice: ChosenModel) -> JobOut:
         """Submit a note and get an id back at once; extraction runs in the background."""
         try:
-            job = jobs.submit(request.note, user.id)
+            job = jobs.submit(request.note, user.id, choice)
         except QueueFull:
             raise HTTPException(503, "Too many jobs are waiting, try again later",
                                 headers={"Retry-After": "60"}) from None
@@ -159,6 +199,19 @@ def create_app(provider: Provider | None = None, store: Store | None = None, **l
         if not store.complete_review(job.id, user.id):
             raise HTTPException(409, "Some items are still waiting for a decision")
         return detail(job)
+
+    @app.post("/v1/extractions/{job_id}/questions")
+    def ask_note(request: QuestionIn, job: VisibleJob, choice: ChosenModel) -> AnswerOut:
+        """Answer from this note only, with quotes. Works as soon as the note is submitted."""
+        return AnswerOut.build(*questions.about_note(choice.provider, job.note, request.question), job.note)
+
+    @app.post("/v1/questions")
+    def ask_all(request: QuestionIn, user: CurrentUser, choice: ChosenModel) -> SearchOut:
+        """Search the extracted items of every note the caller can see."""
+        notes = store.library(None if user.role == "reviewer" else user.id)
+        if not notes:
+            raise HTTPException(409, "There are no finished notes to search")
+        return SearchOut.build(*questions.across(choice.provider, notes, request.question), len(notes))
 
     app.mount("/", StaticFiles(directory=ROOT / "app" / "web", html=True))
     return app

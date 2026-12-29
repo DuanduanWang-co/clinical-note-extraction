@@ -3,16 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Note Review</title>
+<title>Clinical Note Extraction</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header id="top" hidden>
-  <a href="#/" class="brand">Note Review</a>
+  <a href="#/" class="brand">Clinical Note Extraction</a>
   <span id="who"></span>
+  <button id="model" class="quiet" aria-haspopup="dialog"></button>
   <button id="logout" class="quiet">Sign out</button>
 </header>
+<dialog id="settings" aria-labelledby="settings-title"></dialog>
 <p id="message" role="alert" hidden></p>
 <main id="main"></main>
 <footer>For learning and demonstration only, not for clinical decisions.</footer>

@@ -1,10 +1,10 @@
 # Clinical Note Extraction with Evidence Checks
 
-Uses DeepSeek to extract diagnoses, medications, allergies and abnormal findings from English clinical
-notes, and checks that each item is supported by the text.
+Uses a language model (DeepSeek by default) to extract diagnoses, medications, allergies and abnormal findings from English clinical
+notes, and checks that each item is supported by the text. Answers questions about one note or across notes.
 
 > For learning and demonstration only, not for clinical decisions. The sample note is fictional.
-> Notes are sent to DeepSeek's external API. Do not submit real patient data.
+> Notes are sent to the external API of the chosen model. Do not submit real patient data.
 
 Only English notes are supported.
 
@@ -13,7 +13,7 @@ Only English notes are supported.
 ```powershell
 py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-copy .env.example .env   # then fill in DEEPSEEK_API_KEY
+copy .env.example .env   # then fill in DEEPSEEK_API_KEY, unless users bring their own
 ```
 
 Versions are locked in `constraints.txt`. To run without developing, install `requirements.txt` only.
@@ -34,7 +34,7 @@ Create a user first (the key is shown only once), then start the service:
 ```
 
 Open <http://127.0.0.1:8000/> for the review pages, or <http://127.0.0.1:8000/docs> to try the API: click Authorize
-and enter the key. Submitting a note calls DeepSeek and costs money.
+and enter the key. Submitting a note or asking a question calls DeepSeek and costs money.
 
 | Endpoint | Purpose |
 |---|---|
@@ -44,12 +44,58 @@ and enter the key. Submitting a note calls DeepSeek and costs money.
 | `POST /v1/extractions/{id}/items/{item_id}/review` | Reviewers: `confirm`, `edit`, `remove` or `reset` one item |
 | `POST /v1/extractions/{id}/items` | Reviewers: add an item the model missed |
 | `POST /v1/extractions/{id}/complete` | Reviewers: sign off the review |
+| `POST /v1/extractions/{id}/questions` | Ask `{"question": "..."}` about one note; answers with quotes |
+| `POST /v1/questions` | Ask across every note the caller can see |
+| `GET /v1/models` | Models to choose from |
 | `GET /v1/me` | Name and role of the key's owner |
 | `GET /health` | Whether the service is running |
 
 - Two notes run at a time and up to 20 wait; beyond that the API returns 503. Notes are limited to 20,000 characters.
 - **There is no HTTPS yet, so use it locally only.** Do not expose it with `--host`: keys and notes travel in plain text.
-- Every result records the model and prompt versions used.
+- Every extraction records the model and prompt versions used.
+
+### Models and API keys
+
+DeepSeek is the default. These providers are also included, in `configs/models.json`:
+
+| Region | Providers |
+|---|---|
+| International | OpenAI, Anthropic Claude, Google Gemini, xAI Grok, Mistral, Groq, OpenRouter |
+| China and international, with separate accounts and keys | Alibaba Qwen, Moonshot Kimi, Zhipu GLM, MiniMax |
+| China | ByteDance Doubao, SiliconFlow |
+
+Users enter their own key for these. To share one key with all users, set the `key_env` variable of that provider in
+`.env`, for example `SHARED_OPENAI_API_KEY`. The names start with `SHARED_` so that a personal key already set on the
+computer is not shared by accident.
+
+Addresses and model names were checked against the providers' documentation in December 2026. **Only DeepSeek has been
+run with a real key.** Model names change often: users can enter another one together with their own key, and
+administrators can change the default in the file. Any other OpenAI-compatible API can be added; restart afterwards:
+
+```json
+{"id": "local", "label": "Local model", "base_url": "http://localhost:11434/v1", "model": "model-name",
+ "needs_key": false}
+```
+
+| Setting | Meaning |
+|---|---|
+| `key_env` | Name of the variable in `.env` with a shared key. Without a shared key, users must enter their own |
+| `needs_key` | `false` for a local model without keys |
+| `json_mode` | `false` if the API does not support `response_format` |
+| `temperature` | `null` if the model does not accept a temperature |
+
+- On the pages, "Model" at the top chooses the model for questions and takes the user's own API key. In the API, send
+  `X-Model` (an id from `GET /v1/models`), `X-Model-Key` and optionally `X-Model-Name`, also when submitting notes.
+- To make everyone use their own DeepSeek key, leave `DEEPSEEK_API_KEY` empty.
+- A user's key is kept in the browser tab until it is closed, and in the service's memory while a request or job needs
+  it. It is never stored. If the service restarts, waiting jobs with a user's key fail and must be submitted again; they
+  never fall back to the shared key.
+- Only administrators can set addresses, which must use HTTPS unless the model runs on this computer. Otherwise
+  a user could send notes to an unknown server.
+- Notes and questions are sent to the chosen provider. Check its data location and retention rules before using real
+  patient data, and remove providers that are not allowed from the file.
+- **All results in this README were measured with DeepSeek.** Measure another model before relying on it:
+  `evaluate.py --agent --model openai`. Its results are kept in `outputs/openai/`. This needs the shared key.
 
 ### Authentication
 
@@ -68,16 +114,38 @@ the API returns 401.
 
 ### Review pages
 
-Sign in with an access key; it is kept only until the browser tab is closed. The note is on the left and the items are
-on the right. Selecting an item highlights its evidence everywhere it appears in the note.
+Sign in with an access key; it is kept only until the browser tab is closed. The first page lists what was extracted
+from each note: diagnoses, medications, allergies and abnormal findings. Opening a note shows every extracted name in
+colour in the text, next to a table for each category with detail and status. A dashed line means the note says the
+patient does not have it.
 
-- Items that need a decision come first, but every item can be changed: passing the automatic check does not mean an
-  item is right.
+- Selecting a name in the note or a row in a table shows its evidence and the review actions.
+- A name that does not appear word for word in its evidence is not coloured; it is listed as needing a closer look.
+- Every item can be changed, not only those: passing the automatic check does not mean an item is right.
 - Reviewers can confirm, edit, remove, undo and add items. Evidence must be a quote from the note.
 - The model's output is never overwritten. Every action is recorded with the reviewer and the time.
 - A review can be signed off once nothing is waiting for a decision. Any later change reopens it.
 - Users who are not reviewers see the same pages, read-only. Notes are submitted through the API for now.
 - If two reviewers change the same item, the later change applies; both stay in the history.
+
+### Questions
+
+| | About one note | Across notes |
+|---|---|---|
+| The model gets | The note and the question | The names of all extracted items and the question, not the notes |
+| The model does | Answers with quotes from the note | Turns the question into a search |
+| A program does | Checks every quote; withholds the answer if one is not in the note | Runs the search and counts |
+| Good for | "Why was the drug stopped?" | "Which notes mention hypertension and a blood thinner?", "Most common medications?" |
+
+- A real quote does not prove that the answer follows from it. Compare the two.
+- Searching across notes finds only what was extracted, including items nobody has reviewed yet. Missed items are not
+  found. The model chooses which names fit and which mean the same thing; the page shows them so you can check.
+- Ages, dates, doses and outcomes cannot be searched across notes; ask about one note instead.
+- Every question stands alone: there are no follow-up questions, and questions and answers are not stored.
+- Up to 4 questions are answered at a time; beyond that the API returns 503. Questions are limited to 500 characters.
+- Tried once with DeepSeek on 10 questions about the dev documents, checked by hand against the notes: 5 about one note
+  (2 of them unanswerable) and 5 across notes. All were right, after one fix: counting first treated "steroids",
+  "corticosteroids" and "glucocorticoid" as different drugs. Ten questions are too few to give an accuracy figure.
 
 ### Database
 
@@ -100,11 +168,13 @@ main.py / evaluate.py    entry points
 manage.py                manage users and access keys
 app/api/                 HTTP API: request and response formats, routes
 app/web/                 review pages (plain HTML, CSS and JavaScript, no build step)
-app/workflows/           extract -> check evidence -> revise -> human review (recall optional); background jobs
+app/workflows/           extract -> check evidence -> revise -> human review (recall optional); background jobs;
+                         questions
 app/repositories/        database access
-app/services/            extraction, evidence checks, suspected diagnoses, keys
+app/services/            extraction, evidence checks, suspected diagnoses, answers and searches, keys
 app/providers/           model calls; the only place that may import openai (enforced by ruff)
 app/core/                settings and prompt loading
+configs/models.json      models besides DeepSeek
 app/schema.py            data passed between layers
 configs/prompts/         prompts, with the version in the file name
 pipelines/               evaluation data preparation
@@ -192,11 +262,13 @@ Two ways to mark them were tried:
 | Rule on the evidence, with prompt v2 (used) | Does not change which items are extracted |
 
 - The rule was first tried on 710 annotated diagnosis mentions in the 130 documents outside the dev and test sets. It
-  marked 22, of which 21 were right on manual reading, and missed about as many. It was then extended with common
+  marked 22, of which 21 were right on manual reading. It was then extended with common
   phrases it had missed, and now marks 32. That second figure is optimistic, because the same documents were used to
   improve the rule.
 - It reads only the quoted evidence, so doubt expressed elsewhere in the note is missed.
-- The dataset does not label suspected diagnoses, so evaluation scores `suspected` as `present`.
+- The dataset marks some mentions as `UNCERTAIN`. In those 130 documents, the rule finds only 17 of the 56 diagnoses
+  marked this way (30%), so **a diagnosis shown as `present` may still be unconfirmed**. `evaluate.py` does not use
+  these marks yet and scores `suspected` as `present`.
 - Prompt v3 is kept for reference and can be evaluated with `--prompt v3`.
 
 ## Progress
@@ -215,4 +287,6 @@ Two ways to mark them were tried:
 - [x] Stage 4b: database
 - [x] Stage 4c: authentication
 - [x] Stage 5: review interface
+- [x] Questions about one note and across notes
+- [x] Choice of model and own API keys; other providers not yet run with a real key
 - [ ] Stage 6: deployment and monitoring
