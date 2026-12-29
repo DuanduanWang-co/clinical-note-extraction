@@ -28,6 +28,21 @@ def contains(text: str, part: str) -> bool:
     return bool(needle) and needle in normalize(text)
 
 
+def find_spans(text: str, part: str) -> list[tuple[int, int]]:
+    """Where part appears, as (start, end) positions in the original text. Same matching as contains."""
+    folded, origin = [], []  # folded text, and which original character each folded one came from
+    for index, char in enumerate(text):
+        for piece in unicodedata.normalize("NFKC", char).lower():
+            folded.append(piece)
+            origin.append(index)
+    tokens = [(m.group(), origin[m.start()], origin[m.end() - 1] + 1)
+              for m in TOKEN.finditer("".join(folded))]
+    needle = normalize(part).split()
+    size = len(needle)
+    return [(tokens[i][1], tokens[i + size - 1][2]) for i in range(len(tokens) - size + 1)
+            if size and [token[0] for token in tokens[i:i + size]] == needle]
+
+
 def lost_words(old: str, new: str) -> list[str]:
     """Meaningful words lost by a rename, e.g. dilated pupils -> pupils loses dilated."""
     remaining = set(normalize(new).split())

@@ -18,7 +18,7 @@ from app.services.extraction import extract, find_missed, revise
 from app.services.uncertainty import mark_suspected
 from app.services.verification import Verdict, lost_words, normalize, verify
 
-Origin = Literal["extract", "recall"]
+Origin = Literal["extract", "recall", "human"]  # human: added by a reviewer
 MAX_REVISIONS = 2
 PROBLEMS = {
     "not_found": "evidence is not a continuous verbatim quote from the text",

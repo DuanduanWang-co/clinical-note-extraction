@@ -20,6 +20,23 @@ from app.workflows.extraction import CheckedItem, ExtractionResult
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
 Role = Literal["user", "reviewer"]
+Action = Literal["confirm", "edit", "remove", "reset", "add", "complete"]
+State = Literal["pending", "auto", "confirmed", "edited", "removed", "added", "dropped"]
+STATES: dict[Action, State] = {"confirm": "confirmed", "edit": "edited", "remove": "removed", "add": "added"}
+
+# Items still waiting for a decision: flagged by the checks and not decided (or the decision was undone)
+PENDING = """
+    SELECT COUNT(*) FROM items i
+    WHERE i.extraction_id = e.id AND i.dropped = 0 AND i.origin != 'human'
+      AND (i.verdict != 'verified' OR i.origin = 'recall')
+      AND COALESCE((SELECT r.action FROM reviews r WHERE r.item_id = i.id ORDER BY r.id DESC LIMIT 1),
+                   'reset') = 'reset'
+"""
+# Any change after signing off reopens the review
+COMPLETE = """
+    COALESCE((SELECT r.action FROM reviews r WHERE r.extraction_id = e.id ORDER BY r.id DESC LIMIT 1), '')
+    = 'complete'
+"""
 
 # Schema changes, applied in order. Never edit a released one; append a new one to change a table
 MIGRATIONS = [
@@ -69,6 +86,19 @@ MIGRATIONS = [
     ALTER TABLE extractions ADD COLUMN owner_id INTEGER REFERENCES users (id);
     """,
     "ALTER TABLE extractions DROP COLUMN language",
+    """
+    CREATE TABLE reviews (
+        id INTEGER PRIMARY KEY,
+        extraction_id TEXT NOT NULL REFERENCES extractions (id) ON DELETE CASCADE,
+        item_id INTEGER REFERENCES items (id) ON DELETE CASCADE,
+        reviewer_id INTEGER NOT NULL REFERENCES users (id),
+        action TEXT NOT NULL CHECK (action IN ('confirm', 'edit', 'remove', 'reset', 'add', 'complete')),
+        content TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX reviews_extraction ON reviews (extraction_id);
+    CREATE INDEX reviews_item ON reviews (item_id);
+    """,
 ]
 
 
@@ -98,6 +128,51 @@ class Job:
     model: str | None = None                  # model and prompt versions actually used, for traceability
     prompts: dict[str, str] | None = None
     result: ExtractionResult | None = None
+
+
+@dataclass(frozen=True)
+class Review:
+    """One reviewer action. Actions are only ever added, never changed, so they form the history."""
+    item_id: int | None
+    action: Action
+    reviewer: str
+    created_at: datetime
+    content: Item | None = None  # the item as edited or added
+
+
+@dataclass(frozen=True)
+class StoredItem:
+    """The model's item, which never changes, plus the latest decision about it."""
+    id: int
+    checked: CheckedItem
+    dropped: bool
+    review: Review | None = None
+
+    @property
+    def state(self) -> State:
+        if self.review and self.review.action != "reset":
+            return STATES[self.review.action]
+        if self.dropped:
+            return "dropped"
+        if self.checked.origin == "human":
+            return "added"
+        return "pending" if self.checked.needs_review else "auto"
+
+    @property
+    def current(self) -> Item:
+        return self.review.content if self.state == "edited" else self.checked.item
+
+
+@dataclass(frozen=True)
+class Summary:
+    id: str
+    status: JobStatus
+    owner_name: str | None
+    created_at: datetime
+    excerpt: str = field(repr=False)
+    items: int
+    pending: int
+    complete: bool
 
 
 def now() -> str:
@@ -179,9 +254,11 @@ class Store:
 
     def get(self, job_id: str) -> Job | None:
         with self._transaction() as db:
+            # Items added by reviewers are not part of the model's result
             row = db.execute("SELECT e.*, u.name AS owner_name FROM extractions e "
                              "LEFT JOIN users u ON u.id = e.owner_id WHERE e.id = ?", (job_id,)).fetchone()
-            items = db.execute("SELECT * FROM items WHERE extraction_id = ? ORDER BY id",
+            items = db.execute("SELECT * FROM items WHERE extraction_id = ? AND origin != 'human' "
+                               "ORDER BY id",
                                (job_id,)).fetchall()
         if row is None:
             return None
@@ -267,3 +344,70 @@ class Store:
             row = db.execute("SELECT * FROM users WHERE key_hash = ? AND disabled_at IS NULL",
                              (key_hash,)).fetchone()
         return to_user(row) if row else None
+
+    def summaries(self, owner_id: int | None, unreviewed: bool, limit: int, offset: int) -> tuple[list, int]:
+        """Newest first, plus the total. owner_id None means everyone's."""
+        where = "WHERE (:owner IS NULL OR e.owner_id = :owner)"
+        if unreviewed:
+            where += f" AND e.status = 'succeeded' AND NOT {COMPLETE}"
+        values = {"owner": owner_id, "limit": limit, "offset": offset}
+        with self._transaction() as db:
+            total = db.execute(f"SELECT COUNT(*) FROM extractions e {where}", values).fetchone()[0]
+            rows = db.execute(
+                f"SELECT e.id, e.status, e.created_at, substr(e.note, 1, 160) AS excerpt, "
+                f"u.name AS owner_name, "
+                f"(SELECT COUNT(*) FROM items i WHERE i.extraction_id = e.id AND i.dropped = 0) AS items, "
+                f"({PENDING}) AS pending, {COMPLETE} AS complete "
+                f"FROM extractions e LEFT JOIN users u ON u.id = e.owner_id {where} "
+                f"ORDER BY e.seq DESC LIMIT :limit OFFSET :offset", values).fetchall()
+        return [Summary(id=r["id"], status=r["status"], owner_name=r["owner_name"], excerpt=r["excerpt"],
+                        created_at=datetime.fromisoformat(r["created_at"]), items=r["items"],
+                        pending=r["pending"], complete=bool(r["complete"])) for r in rows], total
+
+    def review_state(self, job_id: str) -> tuple[list[StoredItem], list[Review]]:
+        """Every item with its latest decision, and the full history, oldest first."""
+        with self._transaction() as db:
+            items = db.execute("SELECT * FROM items WHERE extraction_id = ? ORDER BY id",
+                               (job_id,)).fetchall()
+            rows = db.execute("SELECT r.*, u.name AS reviewer FROM reviews r "
+                              "JOIN users u ON u.id = r.reviewer_id "
+                              "WHERE r.extraction_id = ? ORDER BY r.id", (job_id,)).fetchall()
+        history = [Review(r["item_id"], r["action"], r["reviewer"], datetime.fromisoformat(r["created_at"]),
+                          Item.model_validate_json(r["content"]) if r["content"] else None) for r in rows]
+        latest = {review.item_id: review for review in history}
+        stored = [StoredItem(i["id"], to_checked(i), bool(i["dropped"]), latest.get(i["id"])) for i in items]
+        return stored, history
+
+    def review_item(self, job_id: str, item_id: int, reviewer_id: int, action: Action,
+                    content: Item | None = None) -> bool:
+        """Record a decision. False if the item does not belong to this extraction."""
+        with self._transaction() as db:
+            if not db.execute("SELECT 1 FROM items WHERE id = ? AND extraction_id = ?",
+                              (item_id, job_id)).fetchone():
+                return False
+            self._add_review(db, job_id, item_id, reviewer_id, action, content)
+        return True
+
+    def add_item(self, job_id: str, reviewer_id: int, checked: CheckedItem) -> None:
+        """Add an item the model missed."""
+        i = checked.item
+        with self._transaction() as db:
+            cursor = db.execute("INSERT INTO items (extraction_id, dropped, category, name, detail, status, "
+                                "evidence, verdict, origin) VALUES (?, 0, ?, ?, ?, ?, ?, ?, 'human')",
+                                (job_id, i.category, i.name, i.detail, i.status, i.evidence, checked.verdict))
+            self._add_review(db, job_id, cursor.lastrowid, reviewer_id, "add", i)
+
+    def complete_review(self, job_id: str, reviewer_id: int) -> bool:
+        """Sign off the whole extraction. False while items are still waiting for a decision."""
+        with self._transaction() as db:
+            if db.execute(f"SELECT ({PENDING}) FROM extractions e WHERE e.id = ?", (job_id,)).fetchone()[0]:
+                return False
+            self._add_review(db, job_id, None, reviewer_id, "complete", None)
+        return True
+
+    @staticmethod
+    def _add_review(db: sqlite3.Connection, job_id: str, item_id: int | None, reviewer_id: int,
+                    action: Action, content: Item | None) -> None:
+        db.execute("INSERT INTO reviews (extraction_id, item_id, reviewer_id, action, content, created_at) "
+                   "VALUES (?, ?, ?, ?, ?, ?)", (job_id, item_id, reviewer_id, action,
+                                                 content.model_dump_json() if content else None, now()))

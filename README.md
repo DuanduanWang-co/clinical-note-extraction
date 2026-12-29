@@ -33,13 +33,18 @@ Create a user first (the key is shown only once), then start the service:
 .venv\Scripts\python -m uvicorn app.api.main:create_app --factory
 ```
 
-Open <http://127.0.0.1:8000/docs> to try it: click Authorize and enter the key. Submitting a note calls
-DeepSeek and costs money.
+Open <http://127.0.0.1:8000/> for the review pages, or <http://127.0.0.1:8000/docs> to try the API: click Authorize
+and enter the key. Submitting a note calls DeepSeek and costs money.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /v1/extractions` | Submit `{"note": "..."}`; returns 202 and an id |
-| `GET /v1/extractions/{id}` | Status: `queued`, `running`, `succeeded` or `failed`; includes the result when done |
+| `GET /v1/extractions` | List notes, newest first; `?unreviewed=true` keeps only results not signed off |
+| `GET /v1/extractions/{id}` | Note and status: `queued`, `running`, `succeeded` or `failed`; includes the result when done |
+| `POST /v1/extractions/{id}/items/{item_id}/review` | Reviewers: `confirm`, `edit`, `remove` or `reset` one item |
+| `POST /v1/extractions/{id}/items` | Reviewers: add an item the model missed |
+| `POST /v1/extractions/{id}/complete` | Reviewers: sign off the review |
+| `GET /v1/me` | Name and role of the key's owner |
 | `GET /health` | Whether the service is running |
 
 - Two notes run at a time and up to 20 wait; beyond that the API returns 503. Notes are limited to 20,000 characters.
@@ -48,22 +53,35 @@ DeepSeek and costs money.
 
 ### Authentication
 
-Every request except `/health` and the docs pages needs the header `Authorization: Bearer <key>`; otherwise
+Every `/v1` request needs the header `Authorization: Bearer <key>`; otherwise
 the API returns 401.
 
 | Role | Can do |
 |---|---|
 | `user` (default) | Submit notes and see their own results |
-| `reviewer` | Submit notes and see everyone's results |
+| `reviewer` | Submit notes, see everyone's results and review them |
 
 - Someone else's id and an unknown id return the same 404.
 - `manage.py` also has `rotate` (replace the key; also enables a disabled user), `disable` and `list`. They work
   while the service is running and take effect at once. Jobs submitted before a user was disabled still run.
 - Only key hashes are stored. A lost key can only be replaced.
 
+### Review pages
+
+Sign in with an access key; it is kept only until the browser tab is closed. The note is on the left and the items are
+on the right. Selecting an item highlights its evidence everywhere it appears in the note.
+
+- Items that need a decision come first, but every item can be changed: passing the automatic check does not mean an
+  item is right.
+- Reviewers can confirm, edit, remove, undo and add items. Evidence must be a quote from the note.
+- The model's output is never overwritten. Every action is recorded with the reviewer and the time.
+- A review can be signed off once nothing is waiting for a decision. Any later change reopens it.
+- Users who are not reviewers see the same pages, read-only. Notes are submitted through the API for now.
+- If two reviewers change the same item, the later change applies; both stay in the history.
+
 ### Database
 
-Notes, progress and results are stored in the SQLite file `data/app.db` (not committed). Set `DATABASE_PATH` in
+Notes, progress, results and reviews are stored in the SQLite file `data/app.db` (not committed). Set `DATABASE_PATH` in
 `.env` to move it.
 
 - Results survive a restart, and waiting jobs continue (this calls DeepSeek).
@@ -81,6 +99,7 @@ Notes, progress and results are stored in the SQLite file `data/app.db` (not com
 main.py / evaluate.py    entry points
 manage.py                manage users and access keys
 app/api/                 HTTP API: request and response formats, routes
+app/web/                 review pages (plain HTML, CSS and JavaScript, no build step)
 app/workflows/           extract -> check evidence -> revise -> human review (recall optional); background jobs
 app/repositories/        database access
 app/services/            extraction, evidence checks, suspected diagnoses, keys
@@ -195,5 +214,5 @@ Two ways to mark them were tried:
 - [x] Stage 4a: API
 - [x] Stage 4b: database
 - [x] Stage 4c: authentication
-- [ ] Stage 5: review interface
+- [x] Stage 5: review interface
 - [ ] Stage 6: deployment and monitoring

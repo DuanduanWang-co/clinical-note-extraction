@@ -1,22 +1,40 @@
-"""HTTP API. Start with: python -m uvicorn app.api.main:create_app --factory
+"""HTTP API and review pages. Start with: python -m uvicorn app.api.main:create_app --factory
 
-Everything except /health and the docs pages needs an access key, created with manage.py.
+Every /v1 route needs an access key, created with manage.py.
 There is no HTTPS yet, so keys and notes travel in plain text: local use only, do not expose it with --host.
 """
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 
-from app.api.models import ExtractionRequest, JobOut
-from app.core.config import load_settings
+from app.api.models import (
+    DetailOut,
+    ExtractionRequest,
+    ItemIn,
+    JobOut,
+    ListOut,
+    ResultOut,
+    ReviewIn,
+    SummaryOut,
+    UserOut,
+)
+from app.core.config import ROOT, load_settings
 from app.providers.base import Provider
 from app.providers.deepseek import DeepSeekProvider
-from app.repositories.store import Store, User
+from app.repositories.store import Job, Store, User
+from app.schema import Item
 from app.services.auth import hash_key
+from app.services.verification import contains, verify
+from app.workflows.extraction import CheckedItem
 from app.workflows.jobs import Jobs, QueueFull
+
+DOCS = ("/docs", "/redoc", "/openapi.json")  # these pages load scripts from a CDN
+
+MAX_ID = 2**63 - 1  # largest integer SQLite can store
 
 
 def create_app(provider: Provider | None = None, store: Store | None = None, **limits: int) -> FastAPI:
@@ -35,6 +53,18 @@ def create_app(provider: Provider | None = None, store: Store | None = None, **l
         details = [{"loc": d["loc"], "msg": d["msg"], "type": d["type"]} for d in error.errors()]
         return JSONResponse(status_code=422, content={"detail": details})
 
+    @app.middleware("http")
+    async def add_headers(request: Request, call_next) -> Response:
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path.startswith("/v1/"):
+            response.headers["Cache-Control"] = "no-store"  # keep notes out of the browser cache
+        elif not request.url.path.startswith(DOCS):
+            response.headers["Cache-Control"] = "no-cache"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        return response
+
     bearer = HTTPBearer(auto_error=False, description="Access key created with manage.py")
 
     def authenticate(sent: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> User:
@@ -46,10 +76,42 @@ def create_app(provider: Provider | None = None, store: Store | None = None, **l
 
     CurrentUser = Annotated[User, Depends(authenticate)]
 
+    def visible_job(job_id: str, user: CurrentUser) -> Job:
+        """Same answer for someone else's id and an unknown id, so existence is not revealed."""
+        job = store.get(job_id)
+        if job is None or (user.role != "reviewer" and job.owner_id != user.id):
+            raise HTTPException(404, "No such id")
+        return job
+
+    VisibleJob = Annotated[Job, Depends(visible_job)]
+
+    def reviewable_job(job: VisibleJob, user: CurrentUser) -> Job:
+        if user.role != "reviewer":
+            raise HTTPException(403, "Only reviewers can do this")
+        if job.status != "succeeded":
+            raise HTTPException(409, "There is no result to review")
+        return job
+
+    ReviewableJob = Annotated[Job, Depends(reviewable_job)]
+
+    def detail(job: Job) -> DetailOut:
+        result = ResultOut.build(job, *store.review_state(job.id)) if job.result else None
+        return DetailOut.build(job, note=job.note, result=result)
+
+    def quoted(content: ItemIn, job: Job) -> Item:
+        """Reviewers may word the name freely, but the evidence must still point into the note."""
+        if not contains(job.note, content.evidence):
+            raise HTTPException(422, "The evidence must be a quote from the note")
+        return content.to_item()
+
     @app.get("/health")
     def health() -> dict[str, str]:
         """Only shows that the service is running; does not check the model."""
         return {"status": "ok"}
+
+    @app.get("/v1/me")
+    def me(user: CurrentUser) -> UserOut:
+        return UserOut(name=user.name, role=user.role)
 
     @app.post("/v1/extractions", status_code=202)
     def submit(request: ExtractionRequest, response: Response, user: CurrentUser) -> JobOut:
@@ -62,13 +124,41 @@ def create_app(provider: Provider | None = None, store: Store | None = None, **l
         response.headers["Location"] = f"/v1/extractions/{job.id}"
         return JobOut.build(job)
 
-    @app.get("/v1/extractions/{job_id}")
-    def read(job_id: str, user: CurrentUser) -> JobOut:
-        """Get progress, and the result once finished. Users can only see their own submissions."""
-        job = store.get(job_id)
-        # Same answer for someone else's id and an unknown id, so existence is not revealed
-        if job is None or (user.role != "reviewer" and job.owner_id != user.id):
-            raise HTTPException(404, "No such id")
-        return JobOut.build(job)
+    @app.get("/v1/extractions")
+    def browse(user: CurrentUser, unreviewed: bool = False, limit: Annotated[int, Query(ge=1, le=100)] = 20,
+               offset: Annotated[int, Query(ge=0, le=MAX_ID)] = 0) -> ListOut:
+        """Newest first. Users see their own submissions, reviewers see everyone's."""
+        owner = None if user.role == "reviewer" else user.id
+        found, total = store.summaries(owner, unreviewed, limit, offset)
+        return ListOut(total=total, extractions=[SummaryOut.build(s) for s in found])
 
+    @app.get("/v1/extractions/{job_id}")
+    def read(job: VisibleJob) -> DetailOut:
+        """Get progress, and the result once finished. Users can only see their own submissions."""
+        return detail(job)
+
+    @app.post("/v1/extractions/{job_id}/items", status_code=201)
+    def add_item(content: ItemIn, job: ReviewableJob, user: CurrentUser) -> DetailOut:
+        """Add an item the model missed."""
+        item = quoted(content, job)
+        store.add_item(job.id, user.id, CheckedItem(item, verify(item, job.note), "human"))
+        return detail(job)
+
+    @app.post("/v1/extractions/{job_id}/items/{item_id}/review")
+    def review_item(item_id: Annotated[int, Path(ge=1, le=MAX_ID)], review: ReviewIn, job: ReviewableJob,
+                    user: CurrentUser) -> DetailOut:
+        """Decide on one item. The model's output is kept, and every decision is recorded."""
+        content = quoted(review.item, job) if review.item else None
+        if not store.review_item(job.id, item_id, user.id, review.action, content):
+            raise HTTPException(404, "No such item")
+        return detail(job)
+
+    @app.post("/v1/extractions/{job_id}/complete")
+    def complete(job: ReviewableJob, user: CurrentUser) -> DetailOut:
+        """Sign off the review. Any later change reopens it."""
+        if not store.complete_review(job.id, user.id):
+            raise HTTPException(409, "Some items are still waiting for a decision")
+        return detail(job)
+
+    app.mount("/", StaticFiles(directory=ROOT / "app" / "web", html=True))
     return app
