@@ -1,20 +1,21 @@
 # Clinical Note Extraction with Evidence Checks
 
-Turns free-text English clinical notes into structured diagnoses, medications, allergies and abnormal findings, and
-links **each item to the words it came from**, so a person can check it quickly.
+A service that extracts diagnoses, medications, allergies and abnormal findings from English clinical notes with a
+large language model, verifies each item against the source text, and supports human review.
 
 ![Review page: the note on the left with extracted terms highlighted, the structured list on the right](docs/review-page.png)
 
-*The fictional note in `data/sample_note.txt`, extracted with DeepSeek. "Possible" angina is marked as suspected, denied
-conditions as absent, and the father's heart attack as family history.*
+*The fictional note in `data/sample_note.txt`, extracted with DeepSeek. Each item carries a
+status: suspected, past, family history, absent or present.*
 
 > For learning and demonstration only, not for clinical decisions. Notes are sent to the external API of the chosen
 > model and stored unencrypted. Do not submit real patient data.
 
-## Why not just ask a language model?
+## Overview
 
-Language models can invent or reword details, and in a clinical note that is hard to spot. Here the model proposes and
-code checks:
+Language models can fabricate or reword details, which is difficult to detect in clinical text. This project separates
+extraction from verification: the model proposes items, and deterministic checks confirm that the quoted evidence exists
+in the note.
 
 ```mermaid
 flowchart LR
@@ -26,16 +27,19 @@ flowchart LR
     E --> F[Person reviews<br/>and signs off]
 ```
 
-- **Evidence:** each item must quote the note word for word. Items that still fail are flagged for review.
-- **Status:** present, suspected, past, family history or absent, not just a list of terms.
-- **Questions:** ask about one note, with quotes in the answer, or search and count across notes.
-- **Built to run as a service:** API and review pages, roles, daily limits, backups, monitoring, Docker, and more than 200
-  automated tests. DeepSeek by default; 13 other providers can be selected but have not been tested with a real key.
+- **Evidence verification:** each item must include a verbatim quote from the note. Items that still fail after revision
+  are flagged for review.
+- **Clinical status:** items are classified as present, suspected, past, family history or absent.
+- **Question answering:** questions about one note are answered with quotes; extracted items can be searched and counted
+  across notes.
+- **Service features:** REST API, review pages, role-based access, daily limits, backups, monitoring, Docker deployment and
+  more than 200 automated tests.
+- **Model support:** DeepSeek by default. Another 13 providers are configured but have not been tested with a real key.
 
 ## Results
 
-Measured once on 50 published case reports with human annotations (MACCROBAT), which were not used to tune the prompts or
-rules:
+Evaluated once on a held-out set of 50 published case reports with human annotations (MACCROBAT), which were not used to
+develop the prompts or rules.
 
 | | Precision | Recall | F1 |
 |---|---|---|---|
@@ -48,21 +52,12 @@ rules:
 
 † Among correctly extracted items only.
 
-**Known limits**
+### Limitations
 
-- About one item in six is wrong, so results need human review.
-- Suspected diagnoses are often missed: only 3 of 17 were marked. One shown as present may be unconfirmed.
-- The evidence check proves that a quote exists, not that it was understood correctly.
-- Measured on published case reports only. Real hospital notes are messier, and results may be worse.
-
-## What I learned
-
-- **More model calls did not clearly help.** Asking again for missed items was right only 38% of the time, so it is off by
-  default.
-- **A rule beat a prompt for one task.** Asking the model to mark suspected diagnoses made its other results worse. A rule
-  leaves them alone, though it still misses many.
-- **Better recall had a price.** The final prompt raised medication recall from 77% to 87% on the 20 development notes, but
-  precision fell from 98% to 85%.
+- Precision is 83% to 86%, so results require human review.
+- Recall for suspected diagnoses is low (3 of 17). A diagnosis shown as present may be unconfirmed.
+- Verification confirms that the quoted text exists, not that it was interpreted correctly.
+- The evaluation covers published case reports only. Performance on hospital notes has not been measured and may be lower.
 
 ---
 
