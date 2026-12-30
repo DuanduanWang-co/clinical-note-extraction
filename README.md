@@ -1,12 +1,70 @@
 # Clinical Note Extraction with Evidence Checks
 
-Uses a language model (DeepSeek by default) to extract diagnoses, medications, allergies and abnormal findings from English clinical
-notes, and checks that each item is supported by the text. Answers questions about one note or across notes.
+Turns free-text English clinical notes into structured diagnoses, medications, allergies and abnormal findings, and
+links **each item to the words it came from**, so a person can check it quickly.
 
-> For learning and demonstration only, not for clinical decisions. The sample note is fictional.
-> Notes are sent to the external API of the chosen model. Do not submit real patient data.
+![Review page: the note on the left with extracted terms highlighted, the structured list on the right](docs/review-page.png)
 
-Only English notes are supported.
+*The fictional note in `data/sample_note.txt`, extracted with DeepSeek. "Possible" angina is marked as suspected, denied
+conditions as absent, and the father's heart attack as family history.*
+
+> For learning and demonstration only, not for clinical decisions. Notes are sent to the external API of the chosen
+> model and stored unencrypted. Do not submit real patient data.
+
+## Why not just ask a language model?
+
+Language models can invent or reword details, and in a clinical note that is hard to spot. Here the model proposes and
+code checks:
+
+```mermaid
+flowchart LR
+    A[Note] --> B[Model extracts items]
+    B --> C{Is the quote<br/>in the note?}
+    C -- yes --> E[Rule marks<br/>suspected diagnoses]
+    C -- no --> D[Model revises<br/>up to 2 rounds]
+    D --> E
+    E --> F[Person reviews<br/>and signs off]
+```
+
+- **Evidence:** each item must quote the note word for word. Items that still fail are flagged for review.
+- **Status:** present, suspected, past, family history or absent, not just a list of terms.
+- **Questions:** ask about one note, with quotes in the answer, or search and count across notes.
+- **Built to run as a service:** API and review pages, roles, daily limits, backups, monitoring, Docker, and more than 200
+  automated tests. DeepSeek by default; 13 other providers can be selected but have not been tested with a real key.
+
+## Results
+
+Measured once on 50 published case reports with human annotations (MACCROBAT), which were not used to tune the prompts or
+rules:
+
+| | Precision | Recall | F1 |
+|---|---|---|---|
+| Diagnoses and abnormal findings* | 83.1% | 83.1% | 83.1% |
+| Medications | 85.7% | 86.1% | 85.9% |
+| Negation, such as "no fever"† | 93.6% | 97.6% | 95.5% |
+
+\* Leaves out extracted tests and lab items, which the dataset labels separately. Counting them as errors, precision is
+68.6% and F1 75.2%. Details are in [Evaluation](#evaluation).
+
+† Among correctly extracted items only.
+
+**Known limits**
+
+- About one item in six is wrong, so results need human review.
+- Suspected diagnoses are often missed: only 3 of 17 were marked. One shown as present may be unconfirmed.
+- The evidence check proves that a quote exists, not that it was understood correctly.
+- Measured on published case reports only. Real hospital notes are messier, and results may be worse.
+
+## What I learned
+
+- **More model calls did not clearly help.** Asking again for missed items was right only 38% of the time, so it is off by
+  default.
+- **A rule beat a prompt for one task.** Asking the model to mark suspected diagnoses made its other results worse. A rule
+  leaves them alone, though it still misses many.
+- **Better recall had a price.** The final prompt raised medication recall from 77% to 87% on the 20 development notes, but
+  precision fell from 98% to 85%.
+
+---
 
 ## Setup
 
