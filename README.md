@@ -1,12 +1,13 @@
 # Clinical Note Extraction with Evidence Checks
 
 A service that extracts diagnoses, medications, allergies and abnormal findings from English clinical notes with a
-large language model, verifies each item against the source text, and supports human review.
+large language model, verifies each item against the source text, suggests ICD-10-CM codes, and supports human review.
 
-![Review page: the note on the left with extracted terms highlighted, the structured list on the right](docs/review-page.png)
+![Review page: the note on the left with extracted terms highlighted, the structured list on the right, with a suggested ICD-10-CM code for hypertension](docs/review-page.png)
 
 *The fictional note in `data/sample_note.txt`, extracted with DeepSeek. Each item carries a
-status: suspected, past, family history, absent or present.*
+status: suspected, past, family history, absent or present. Hypertension is open, showing its evidence and a suggested
+ICD-10-CM code that a person has not confirmed yet.*
 
 > For learning and demonstration only, not for clinical decisions. Notes are sent to the external API of the chosen
 > model and stored unencrypted. Do not submit real patient data.
