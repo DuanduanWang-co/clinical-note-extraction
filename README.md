@@ -55,9 +55,11 @@ develop the prompts or rules.
 ### Limitations
 
 - Precision is 83% to 86%, so results require human review.
-- Recall for suspected diagnoses is low (3 of 17). A diagnosis shown as present may be unconfirmed.
+- The suspected-diagnosis rule misses about half of the doubtful diagnoses in hospital notes (it found 48%). A
+  diagnosis shown as present may be unconfirmed.
 - Verification confirms that the quoted text exists, not that it was interpreted correctly.
-- The evaluation covers published case reports only. Performance on hospital notes has not been measured and may be lower.
+- Extraction was evaluated on published case reports only. On hospital notes only the suspected-diagnosis rule has been
+  measured, so extraction there may be worse.
 
 ---
 
@@ -290,6 +292,7 @@ docker compose up -d
 
 ```text
 main.py / evaluate.py    entry points
+compare_uncertainty.py   suspected-diagnosis rule against medspaCy, on hospital notes
 manage.py                users, keys, usage, backups
 compose.yaml, Dockerfile, deploy/   deployment
 app/api/                 HTTP API: request and response formats, routes
@@ -365,7 +368,8 @@ these documents.
 
 - Among matched items, status accuracy is 94.0% (994/1058). Every item kept had its evidence in the note.
 - **Most suspected diagnoses are still missed.** The 64% measured while improving the rule did not carry over, although 17
-  cases are few. Do not rely on `suspected` to find unconfirmed diagnoses.
+  cases are few. Do not rely on `suspected` to find unconfirmed diagnoses. The rule has been extended since; see
+  [Suspected diagnoses](#suspected-diagnoses).
 - Items that passed the checks were right 85.2% of the time, and items sent to review 39.5%.
 - All 50 documents finished, in 88 model calls.
 
@@ -416,6 +420,41 @@ Two ways to mark them were tried:
 - `evaluate.py` reports suspected diagnoses separately and counts them as `present` in the status accuracy. The dev set
   has only 3, too few to judge.
 - Prompt v3 is kept for reference and can be evaluated with `--prompt v3`.
+
+#### Hospital notes
+
+The rule was then compared with [medspaCy](https://github.com/medspacy/medspacy) 1.3.1 (default ConText rules) on
+[MIMIC-IV-Ext-EntityCoding](https://physionet.org/content/mimic-iv-ext-entitycoding/1.0.0/), which labels the status of
+disorders in discharge summaries. Both read the sentence and the disorder marked by the annotators, so this measures the
+rule alone, not extraction. Held-out notes, run once (257 notes, 2186 disorders, 559 labeled possible; 95% intervals
+from resampling notes):
+
+| Method | Precision | Recall | F1 |
+|---|---|---|---|
+| Rule before this comparison | 86.3% | 31.5% (176/559) | 46.1% (40.6 to 51.5) |
+| medspaCy | 70.7% | 28.4% (159/559) | 40.6% (34.3 to 46.8) |
+| **Rule now** | 84.9% | 48.1% (269/559) | **61.4%** (56.7 to 65.9) |
+| Rule now or medspaCy | 76.6% | 54.6% (305/559) | 63.7% (59.4 to 67.8) |
+
+- The rule was extended using counts from 100 other notes, where its F1 rose from 42.1% to 58.3%. It gained "could be",
+  "may represent", "r/o", "cannot rule out", "likely due to", "A vs B", "likely A or B" and "?A".
+- It wrongly marked 10 of 690 confirmed disorders, up from 3. On the case reports outside the test set it still finds the
+  same doubtful diagnoses, with 3 more wrong marks.
+- medspaCy was not tuned for these notes, while the rule now has been, so this does not show which is better in general.
+- "Consistent with" was left out: it often means doubt in these notes, but usually not in case reports.
+- In the 100 notes, more than half of the cases that the first rule and medspaCy both missed had no clear word of doubt
+  in the sentence, so more phrases would only help so much.
+- The dataset favors rare labels on purpose, so precision in everyday use will differ.
+
+The data needs credentialed PhysioNet access and may not be shared, so it is not in this repository. The script runs
+locally, calls no model and prints totals only. With the dataset unzipped in `data/external/mimic/entitycoding/`:
+
+```powershell
+py -3.11 -m venv .venv-medspacy
+.venv-medspacy\Scripts\python -m pip install "spacy<3.8" PyRuSH==1.0.13 pysbd==0.3.4 jsonschema setuptools click pydantic
+.venv-medspacy\Scripts\python -m pip install --no-deps medspacy==1.3.1
+.venv-medspacy\Scripts\python compare_uncertainty.py --split dev
+```
 
 ### Missed medications
 

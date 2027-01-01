@@ -22,6 +22,16 @@ from app.services.uncertainty import is_uncertain, mark_suspected
     ("sarcoidosis", "the diagnosis of sarcoidosis was considered"),
     ("lymphoma", "The differential diagnosis included infection, sarcoidosis, and lymphoma."),
     ("dermoid cyst", "Differential diagnosis of a neck mass included lipoma, lymph node and dermoid cyst"),
+    ("pneumonia", "Opacity could represent pneumonia"),
+    ("pneumonia", "This may be early pneumonia"),
+    ("pneumonia", "worrisome for pneumonia"),
+    ("pneumonia", "r/o pneumonia"),
+    ("pneumonia", "cannot rule out pneumonia"),
+    ("pneumonia", "Hypoxia likely due to pneumonia"),
+    ("pneumonia", "likely bronchitis or pneumonia"),
+    ("pneumonia", "Edema vs. pneumonia"),
+    ("pneumonia", "Pneumonia vs edema"),
+    ("pneumonia", "?pneumonia"),
 ])
 def test_uncertain(name, evidence):
     assert is_uncertain(name, evidence)
@@ -32,7 +42,9 @@ def test_uncertain(name, evidence):
     ("sarcoidosis", "Suspected sarcoidosis was confirmed by biopsy"),
     ("diabetes", "suspected infection in a patient with diabetes"),
     ("diabetes", "a possible complication of diabetes"),
-    ("diabetes", "most likely due to diabetes"),
+    ("diabetes", "He may be discharged. Diabetes is stable"),
+    ("diabetes", "He may have surgery for diabetes"),
+    ("diabetes", "Any chest pain? No, but diabetes was noted"),
     ("diabetes", "Surgery was not possible. Diabetes was treated"),
     ("sarcoidosis", "other causes in the differential diagnosis of sarcoidosis"),
     ("sarcoidosis", "unlikely sarcoidosis"),
