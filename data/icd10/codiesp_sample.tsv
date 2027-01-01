@@ -1,0 +1,261 @@
+split	spanish	english	code
+train	persistencia del uraco	persistent urachus	Q64.4
+train	carcinoma ductal de mama izquierda	ductal carcinoma of the left breast	C50.912
+train	adenopatía retroperitoneal	retroperitoneal lymphadenopathy	R59.0
+train	síndrome de apnea del sueño	sleep apnea syndrome	G47.30
+train	en la piscina caída	fall in the swimming pool	W16.011
+train	dolor testículo derecho	right testicular pain	N50.811
+train	dolor de garganta	sore throat	R07.0
+train	colestasis	cholestasis	K83.1
+train	staphylococcus aureus resistente a meticilina sepsis	methicillin-resistant Staphylococcus aureus sepsis	A41.02
+train	calcificaciones arteriales	arterial calcifications	I70.90
+train	pérdida de visión súbita bilateral	sudden bilateral vision loss	H54.3
+train	síndrome confusional	confusional syndrome	R41.0
+train	meningitis	meningitis	G03.9
+train	atrofia coroides od	choroidal atrophy of the right eye	H31.101
+train	neuralgia herpética	herpetic neuralgia	B02.29
+train	hipoacúsia súbita	sudden hearing loss	H91.20
+train	adenopatías supraclavicular	supraclavicular lymphadenopathy	R59.0
+train	adenopatías para-aórticas	para-aortic lymphadenopathy	R59.0
+train	bartonella	Bartonella	A44.0
+train	dolor abdominal en el hipogastrio	hypogastric abdominal pain	R10.10
+train	dolor epigástrico	epigastric pain	R10.13
+train	linfoma no hodgkin del manto	mantle cell non-Hodgkin lymphoma	C83.1
+train	odontalgia	toothache	K08.89
+train	adenopatías bilaterales ilíacas	bilateral iliac lymphadenopathy	R59.0
+train	mioclonia	myoclonus	G25.3
+train	dilatación de los ductos biliares	bile duct dilatation	K83.8
+train	rotura de membranas en gestación de 24 semanas	rupture of membranes at 24 weeks of gestation	O42.912
+train	poliquistosis hepatorrenal	hepatorenal polycystic disease	Q61.3
+train	renal masa	renal mass	N28.89
+train	meningiomas	meningiomas	D32.9
+train	hipertropía ojo izquierdo	hypertropia of the left eye	H50.22
+train	dolor anexial	adnexal pain	R10.2
+train	infección bacteriana	bacterial infection	A49.9
+train	neumonía por pneumocistis jirovecii	Pneumocystis jirovecii pneumonia	B59
+train	en tratamiento con oxigeno domiciliario	on home oxygen therapy	Z99.81
+train	ureteral tumor	ureteral tumor	D49.59
+train	aborto	abortion	O03.9
+train	teste derecho aumentado de tamaño	enlarged right testicle	N44.8
+train	tumoración testicular	testicular tumor	N50.9
+train	crisis generalizada tónico-clónica	generalized tonic-clonic seizure	G40.409
+train	regurgitaciones	regurgitation	R11.10
+train	hipoestesia	hypoesthesia	R20.1
+train	fractura de la rama isquiopubiana izquierda	fracture of the left ischiopubic ramus	S32.602
+train	en tratamiento con metformina	on metformin treatment	Z79.84
+train	coxalgia izquierda	left hip pain	M25.552
+train	dolor	pain	R52
+train	tipo 2	type 2	E11.9
+train	fobias	phobias	F40.9
+train	calambres	cramps	R25.2
+train	b6 déficit	vitamin B6 deficiency	E53.1
+train	hemiplejia izquierda	left hemiplegia	G81.94
+train	bocio	goiter	E04.9
+train	glasgow 8	Glasgow 8	R40.2430
+train	fracturas en hombro	shoulder fractures	S42.90X
+train	oi herida incisa escleral	scleral laceration of the left eye	S05.92X
+train	edema palpebral	eyelid edema	H02.849
+train	tumores retroperitoneales	retroperitoneal tumors	D49.0
+train	alteración del sueño	sleep disturbance	G47.9
+train	silicosis	silicosis	J62.8
+train	insuficiencia cardiaca	heart failure	I50.9
+train	masa riñón	kidney mass	N28.89
+train	cefalea	headache	R51
+train	hemiescroto edema	hemiscrotal edema	N50.89
+train	arteritis temporal	temporal arteritis	M31.6
+train	metástasis interaortocava adenopatías	interaortocaval lymph node metastases	C77.2
+train	enterovirus	enterovirus	B97.10
+train	ácido fólico déficit	folic acid deficiency	E53.8
+train	parvovirus	parvovirus	B97.6
+train	pancreatitis crónica alcohólica	chronic alcoholic pancreatitis	K86.0
+train	glomerulonefritis	glomerulonephritis	N05.9
+train	nefroangiosclerosis enfermedad renal crónica	chronic kidney disease due to nephroangiosclerosis	I12.9
+train	diaforesis	diaphoresis	R61
+train	retinosquisis	retinoschisis	H33.10
+train	antecedentes quimioterapia	history of chemotherapy	Z92.21
+train	alérgico a claritromicina	allergic to clarithromycin	Z88.8
+train	próstata adenoma	prostate adenoma	D29.1
+train	dolor en fosa iliaca izquierda	left iliac fossa pain	R10.32
+train	trastornos de la coagulación	coagulation disorders	D68.9
+train	enfermedad renal	kidney disease	N28.9
+train	artralgias en ambas rodillas	arthralgia in both knees	M25.562
+train	dolor escrotal	scrotal pain	N50.82
+train	bulla	bulla	R23.8
+train	infección por parvovirus	parvovirus infection	B97.6
+train	perforación en sigma	sigmoid perforation	K63.1
+train	úlcera extensa en el paladar duro	extensive ulcer of the hard palate	K12.1
+train	gnmp	MPGN	N05.5
+train	cuadro febril	febrile illness	R50.9
+train	hdb	lower GI bleeding	K92.2
+train	gefs	FSGS	N26.9
+train	distensión abdominal	abdominal distension	R14.0
+train	pupilas dilatadas	dilated pupils	H57.04
+train	edemas en extremidades inferiores	lower extremity edema	R60.0
+train	renal rechazo celular agudo	acute cellular renal rejection	T86.11
+train	quemaduras ambos muslos	burns on both thighs	T24.011
+train	poliartritis	polyarthritis	M13.0
+train	anticuerpo antifosfolípidos	antiphospholipid antibody	R76.0
+train	opacidad cristalino	lens opacity	H26.9
+train	perforación colon	colon perforation	K63.1
+train	cólico renal izquierdo	left renal colic	N23
+train	masa pulmonar	lung mass	R91.8
+train	sialorrea	sialorrhea	K11.7
+train	dolor testicular derecho	right testicular pain	N50.811
+train	cuadro infeccioso	infection	B99.9
+train	insuficiencia renal crónica secundaria a nefroangioesclerosis	chronic renal failure secondary to nephroangiosclerosis	I12.9
+train	hemiparesia espástica izquierda	left spastic hemiparesis	G81.14
+train	ela	ALS	G12.21
+train	petequias	petechiae	R23.3
+train	quiste de iris	iris cyst	H21.309
+train	metástasis óseas	bone metastases	C79.51
+train	dolor abdominal generalizado	generalized abdominal pain	R10.84
+train	quemosis conjuntival	conjunctival chemosis	H11.429
+train	exbebedor	former drinker	F10.21
+train	toxoplasma	Toxoplasma	B58.9
+train	tratamiento crónico con corticoides	chronic corticosteroid treatment	Z79.52
+train	aneurisma de aorta abdominal	abdominal aortic aneurysm	I71.4
+train	dolor en hipocondrio izquierdo	left upper quadrant pain	R10.32
+train	virales hepatitis	viral hepatitis	B19.9
+train	adenopática inguinal	inguinal lymphadenopathy	R59.0
+train	tumoración suprarrenal	adrenal tumor	D44.10
+train	estenosis arteria circunfleja	circumflex artery stenosis	I25.10
+train	herpes	herpes	B00.9
+train	edemas en párpados	eyelid edema	H02.849
+train	antecedentes familiares carcinoma hepatocelular	family history of hepatocellular carcinoma	Z80.0
+train	diverticulitis	diverticulitis	K57.92
+train	mononucleosis infecciosa veb	EBV infectious mononucleosis	B27.00
+train	sangrado digestivo	gastrointestinal bleeding	K92.2
+train	estafilococo coagulasa	coagulase Staphylococcus	B95.7
+train	divertículo	diverticulum	K57.90
+train	proctitis actínica	radiation proctitis	K62.89
+train	leucodistrofia	leukodystrophy	E75.29
+dev	migraña menstrual	menstrual migraine	G43.829
+dev	blefaritis párpado superior derecho	blepharitis of the right upper eyelid	H01.001
+dev	adenomegalias	enlarged lymph nodes	R59.9
+dev	perforación colon sigmoide	sigmoid colon perforation	K63.1
+dev	dolor rodilla derecha	right knee pain	M25.561
+dev	diverticulosis del colon	diverticulosis of the colon	K57.30
+dev	dificultad respiratoria	difficulty breathing	R06.4
+dev	cardiopatía	heart disease	I51.9
+dev	parálisis facial	facial paralysis	G51.0
+dev	aumento del tamaño testicular	testicular enlargement	N44.8
+dev	neuritis óptica	optic neuritis	H46.9
+dev	pene tumores	penile tumors	D49.59
+dev	trombofilia	thrombophilia	D68.59
+dev	leishmaniosis	leishmaniasis	B55.9
+dev	artritis reumatoide	rheumatoid arthritis	M06.9
+dev	malformación ileal	ileal malformation	Q43.9
+dev	hematoma cerebeloso	cerebellar hematoma	S06.370
+dev	adenopatías inguinal	inguinal lymphadenopathy	R59.0
+dev	adenopatías axilares	axillary lymphadenopathy	R59.0
+dev	aspergillus	Aspergillus	B44.9
+dev	diafisaria de fémur izquierdo fractura	left femoral shaft fracture	S72.302
+dev	disfagia	dysphagia	R13.10
+dev	inestabilidad lumbar	lumbar instability	M53.2X6
+dev	masa cerebeloso	cerebellar mass	R22.0
+dev	adenopatía	lymphadenopathy	R59.9
+dev	lesión neoplásica vesical	neoplastic bladder lesion	D49.4
+dev	degeneración retiniana	retinal degeneration	H35.9
+dev	osteosarcoma meníngeo	meningeal osteosarcoma	C70.9
+dev	mucosa yugal izquierda carcinoma epidermoide	squamous cell carcinoma of the left buccal mucosa	C06.0
+dev	oi drusas del nervio óptico	optic nerve drusen of the left eye	H47.322
+dev	hemangioma intraóseo	intraosseous hemangioma	D18.09
+dev	diarreas	diarrhea	R19.7
+dev	hernia discal lumbar l4-l5	L4-L5 lumbar disc herniation	M51.26
+dev	malestar	malaise	R53.81
+dev	dolor vaginal	vaginal pain	R10.2
+dev	s. aureus	S. aureus	B95.61
+dev	tetraparesia	tetraparesis	G82.50
+dev	absceso cerebral	brain abscess	G06.0
+dev	proteinuria	proteinuria	R80.9
+dev	riñón izquierdo isquemia	left kidney ischemia	N28.0
+dev	coagulación intravascular diseminada	disseminated intravascular coagulation	D65
+dev	od hiperemia conjuntival	conjunctival hyperemia of the right eye	H11.431
+dev	hematoma en el lóbulo hepático derecho	hematoma in the right hepatic lobe	K76.89
+dev	espasticidad	spasticity	R25.2
+dev	cirugía bariatrica antecedentes personales	personal history of bariatric surgery	Z98.84
+dev	diabetes mellitus 2	type 2 diabetes mellitus	E11.9
+dev	pseudoquiste pancreático	pancreatic pseudocyst	K86.3
+dev	esclerosis múltiple	multiple sclerosis	G35
+dev	asma extrínseca	extrinsic asthma	J45.909
+dev	fractura de diáfisis femoral	femoral shaft fracture	S72.302
+dev	atentado con explosivo	explosive attack	W40.9XX
+dev	etilismo	alcoholism	F10.20
+dev	síndrome de tolosa-hunt	Tolosa-Hunt syndrome	G44.89
+dev	espondilodiscitis	spondylodiscitis	M46.40
+dev	masa colon descendente	descending colon mass	K63.9
+dev	dolor en rodilla izquierda	left knee pain	M25.562
+dev	riñón masa	kidney mass	N28.89
+dev	agenesia renal	renal agenesis	Q60.2
+dev	paresia del vi par izquierdo	left sixth nerve palsy	H49.22
+dev	hiperestesia	hyperesthesia	R20.3
+dev	izquierdo fractura 2o mtt	left second metatarsal fracture	S92.322
+dev	cansancio	fatigue	R53.83
+dev	valvulopatía mitral	mitral valve disease	I05.9
+dev	fracaso renal	renal failure	N19
+dev	análisis del líquido cefalorraquídeo (lcr) mostró pleocitosis linfocitaria sin bandas oligoclonales	cerebrospinal fluid (CSF) analysis showed lymphocytic pleocytosis without oligoclonal bands	R89.7
+dev	lesión a nivel del ángulo mandibular derecho	lesion at the right mandibular angle	D49.2
+dev	edema macular	macular edema	H35.81
+dev	sk	KS	C64.9
+dev	metástasis hígado	liver metastasis	C78.7
+dev	melanoma cutáneo maligno nodular en hombro izquierdo	malignant nodular cutaneous melanoma of the left shoulder	C43.62
+dev	traumatismo craneoencefálico con pérdida de consciencia	head trauma with loss of consciousness	S06.9X9
+dev	tenosinovitis	tenosynovitis	M65.9
+dev	exfumador	former smoker	Z87.891
+dev	liquen plano oral	oral lichen planus	L43.9
+dev	de recto inflamación crónica	chronic inflammation of the rectum	K62.89
+dev	ojo derecho visión borrosa	blurred vision in the right eye	H53.8
+dev	antecedentes de doble anexectomía	history of bilateral adnexectomy	Z90.722
+dev	alcalosis respiratoria	respiratory alkalosis	E87.3
+dev	nefropatía túbulo-intersticial	tubulointerstitial nephropathy	N12
+dev	dilatación renoureteral	renoureteral dilatation	N28.82
+dev	pérdida de memoria	memory loss	R41.3
+dev	e.coli	E. coli	B96.20
+dev	apendicitis aguda	acute appendicitis	K35.80
+dev	taquicardia	tachycardia	R00.0
+dev	testículo derecho dolor	right testicular pain	N50.811
+dev	aumento de la sudoración	increased sweating	R61
+dev	hidrocele	hydrocele	N43.3
+dev	micoplasma pneumoniae	Mycoplasma pneumoniae	B96.0
+dev	staphyloccus haemolyticus	Staphylococcus haemolyticus	B95.7
+dev	fallo cardíaco	cardiac failure	I50.9
+dev	colitis	colitis	K52.9
+dev	ferropenia	iron deficiency	E61.1
+dev	estrabismo convergente bilateral	bilateral convergent strabismus	H50.00
+dev	desnutrición calórico-proteica severa	severe protein-calorie malnutrition	E43
+dev	neumomediastino	pneumomediastinum	J98.2
+dev	dolor erección	painful erection	N48.30
+dev	oi hemorragia intravítrea	vitreous hemorrhage of the left eye	H43.12
+dev	virus de epstein-barr	Epstein-Barr virus	B27.00
+dev	nistagmus	nystagmus	H55.00
+dev	movimiento involuntario	involuntary movement	R25.8
+dev	antecedentes de tabaquismo	history of smoking	Z87.891
+dev	masa piel	skin mass	R22.9
+dev	micoplasma	Mycoplasma	B96.0
+dev	consumo tabaco	tobacco use	F17.200
+dev	isquemia renal	renal ischemia	N28.0
+dev	paresia	paresis	G83.9
+dev	colitis macroscópica	macroscopic colitis	K52.9
+dev	hipermétrope ojo izquierdo	hyperopia of the left eye	H52.02
+dev	fractura de calcáneos	calcaneus fractures	S92.009
+dev	dolor lumbar	low back pain	M54.5
+dev	varicocele	varicocele	I86.1
+dev	migrañas	migraines	G43.909
+dev	nódulo paramandibular	paramandibular nodule	R22.0
+dev	lesión gástrica	gastric lesion	K31.9
+dev	diarrea	diarrhea	R19.7
+dev	náuseas	nausea	R11.0
+dev	eosinofilia	eosinophilia	D72.1
+dev	síndrome de abstinencia opioide	opioid withdrawal syndrome	F11.93
+dev	párpado superior derecho carcinoma	carcinoma of the right upper eyelid	C44.192
+dev	pérdida de visión ojo izquierdo	vision loss in the left eye	H54.62
+dev	ampollas escrotal	scrotal blisters	S30.823
+dev	disartria	dysarthria	R47.1
+dev	shigella	Shigella	A03.9
+dev	riñón derecho pélvico	right pelvic kidney	Q63.2
+dev	enfermedad de wilson	Wilson disease	E83.01
+dev	glasgow de 15	Glasgow of 15	R40.241
+dev	dolor hipocondrio	hypochondrium pain	R10.30
+dev	ansiedad	anxiety	F41.9
+dev	desprendimiento de retina	retinal detachment	H33.20
+dev	unidad de cuidados paliativos	palliative care unit	Z51.5

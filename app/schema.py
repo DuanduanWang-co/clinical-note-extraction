@@ -86,3 +86,23 @@ class Search(BaseModel):
         if self.kind == "count" and self.count_category is None:
             raise ValueError("count requires count_category")
         return self
+
+
+class OfficialTerms(BaseModel):
+    """What the classification may call one diagnosis."""
+    id: int
+    terms: list[str]
+
+
+class TermList(BaseModel):
+    diagnoses: list[OfficialTerms]
+
+
+class CodeChoice(BaseModel):
+    """The code the model picked for one diagnosis, or null if no candidate fits."""
+    id: int
+    code: str | None
+
+
+class CodeChoices(BaseModel):
+    choices: list[CodeChoice]

@@ -9,6 +9,7 @@ from app.core.config import ROOT
 PROMPTS = ROOT / "configs" / "prompts"
 # Versions in use: extraction, recall, revision
 CURRENT = ("extraction_en_v4", "recall_en_v2", "revise_en_v2")
+CODES = ("code_terms_en_v1", "code_choice_en_v1")  # wording of the classification, choosing a code
 QUESTIONS = ("answer_en_v1", "search_en_v2")  # about one note, across notes
 
 

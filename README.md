@@ -293,6 +293,7 @@ docker compose up -d
 ```text
 main.py / evaluate.py    entry points
 compare_uncertainty.py   suspected-diagnosis rule against medspaCy, on hospital notes
+evaluate_codes.py        how often the right ICD-10-CM code is found and suggested
 manage.py                users, keys, usage, backups
 compose.yaml, Dockerfile, deploy/   deployment
 app/api/                 HTTP API: request and response formats, routes
@@ -455,6 +456,69 @@ py -3.11 -m venv .venv-medspacy
 .venv-medspacy\Scripts\python -m pip install --no-deps medspacy==1.3.1
 .venv-medspacy\Scripts\python compare_uncertainty.py --split dev
 ```
+
+### ICD-10-CM codes
+
+Suggests a code for each diagnosis with retrieval and a model (RAG). It is **not connected to the API or the web page
+yet**.
+
+1. The model rewrites the names in the wording of the classification, such as "ALS" to "amyotrophic lateral sclerosis".
+2. A keyword search finds up to 20 candidates for the original and the rewritten names.
+3. The model chooses one candidate, or none. This takes two calls for a list of diagnoses, whatever its length.
+4. A program checks that the choice is a candidate, so **a code can never be made up**. It can still be the wrong one.
+
+| Share of 130 diagnoses | train | dev, measured once |
+|---|---|---|
+| First result of the search alone is right | 50.8% | 54.6% |
+| Right code among the 20 candidates, search alone | 76.9% | 77.7% |
+| Right code among the 20 candidates, with rewriting | 89.2% | 86.9% |
+| **Right code suggested** | 72.3% | **75.4%** |
+| Right category suggested (first 3 characters) | 83.1% | 82.3% |
+| No code suggested | 7.7% | 4.6% |
+
+About one suggestion in five is wrong, so a person has to confirm each one. Measured with DeepSeek and the first version
+of both prompts.
+
+- Some of the errors are debatable: for "radiation proctitis" the model chose K62.7, titled "Radiation proctitis", where
+  the dataset has K62.89.
+- The coders could read the whole case report, for example to see what an organism caused. Here the model saw
+  only the name. In a real note it would also see the sentence.
+- "Mass" is a common problem: the model tends to choose a neoplasm code where the dataset has a code for a swelling.
+
+#### The search
+
+`pipelines/prepare_icd10.py` turns the CDC files for 2027 into a local library of 36,449 codes and 154,514 wordings:
+titles, inclusion terms, the disease index and the neoplasm table. `app/repositories/codes.py` searches it by keyword
+(SQLite full-text search). It also treats common pairs such as "renal" and "kidney" as the same word, and picks the code
+for the left or right side when the name gives one. No model is called.
+
+Share of 130 diagnoses whose code is among the first results:
+
+| Sample | First 1 | First 5 | First 10 | First 20 | Same category, first 10 |
+|---|---|---|---|---|---|
+| train, used to improve the search | 50.8% | 69.2% | 73.8% | 76.9% | 82.3% |
+| **dev, measured once** | 54.6% | 71.5% | **74.6%** | 77.7% | 80.0% |
+
+- The diagnoses are a random sample from [CodiEsp](https://zenodo.org/records/3837305) (CC BY 4.0), case reports coded
+  by professionals. The names are Spanish; the English in `data/icd10/codiesp_sample.tsv` was translated by an AI
+  assistant (Claude) that was not shown the codes. Translation errors count as misses.
+- With 130 diagnoses, each figure is uncertain by about 8 points either way.
+- Some codes depend on the rest of the note, which the search does not see.
+- Most of the misses in train use different words from the classification ("sialorrhea") or abbreviations ("ALS").
+- CodiEsp uses older codes. One that has since been divided, such as R51, counts as found if one of its parts is.
+- Codes that need a 7th character are returned without it. Suggestions are not meant for billing.
+
+Download `icd10cm-table-and-index-2027.zip` from the
+[CDC](https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/ICD10CM/2027/), put its XML files in
+`data/external/icd10cm/`, then:
+
+```powershell
+.venv\Scripts\python -m pipelines.prepare_icd10
+.venv\Scripts\python evaluate_codes.py --split dev
+.venv\Scripts\python evaluate_codes.py --split dev --model deepseek
+```
+
+The last command calls the model and costs money. It sends only the names in the sample.
 
 ### Missed medications
 
