@@ -1,4 +1,5 @@
 """Background jobs: submitting returns an id at once, and a fixed number of threads do the work."""
+from dataclasses import replace
 from queue import Queue
 from threading import Lock, Thread
 from time import monotonic
@@ -8,7 +9,8 @@ from app.core.prompts import CURRENT, load_prompts
 from app.providers.base import Provider, ProviderError
 from app.providers.catalog import Catalog, Choice
 from app.repositories.store import Job, Store
-from app.workflows.extraction import run_agent
+from app.workflows.coding import Coder
+from app.workflows.extraction import ExtractionResult, run_agent
 
 
 class QueueFull(RuntimeError):
@@ -21,8 +23,9 @@ class LimitReached(RuntimeError):
 
 class Jobs:
     def __init__(self, catalog: Catalog, store: Store, workers: int = 2, max_waiting: int = 20,
-                 daily_notes: int = 10):
+                 daily_notes: int = 10, coder: Coder | None = None):
         self.catalog, self.store, self.max_waiting = catalog, store, max_waiting
+        self.coder = coder  # None: codes are not suggested
         self.daily_notes = daily_notes
         self.prompts = load_prompts(*CURRENT)
         self.lock = Lock()
@@ -70,6 +73,15 @@ class Jobs:
                 log_error("job_crashed", error, job=job_id)
             del provider  # do not keep a user's key while waiting for the next job
 
+    def _add_codes(self, job_id: str, provider: Provider, result: ExtractionResult) -> ExtractionResult:
+        if not self.coder:
+            return result
+        try:
+            return self.coder.add_codes(provider, result)
+        except Exception as error:  # the extraction is already paid for, so keep it whatever happens here
+            log_error("coding_error", error, job=job_id)
+            return replace(result, code_notice="Codes were not suggested: internal error")
+
     def _run(self, job_id: str, provider: Provider | None) -> None:
         started, model_id, details = monotonic(), "unknown", {}
         try:
@@ -77,8 +89,9 @@ class Jobs:
             model_id = job.model_id or self.catalog.models[0].id
             provider = provider or self.catalog.choose(job.model_id).provider
             extract, _, revise = CURRENT
-            self.store.start(job_id, provider.model, {"extract": extract, "revise": revise})
-            result = run_agent(provider, job.note, self.prompts)
+            versions = self.coder.versions if self.coder else {}
+            self.store.start(job_id, provider.model, {"extract": extract, "revise": revise, **versions})
+            result = self._add_codes(job_id, provider, run_agent(provider, job.note, self.prompts))
             self.store.succeed(job_id, result)
             count_tokens(model_id, result.prompt_tokens, result.completion_tokens)
             status, details = "succeeded", {"calls": result.calls, "prompt_tokens": result.prompt_tokens,

@@ -24,12 +24,15 @@ flowchart LR
     C -- yes --> E[Rule marks<br/>suspected diagnoses]
     C -- no --> D[Model revises<br/>up to 2 rounds]
     D --> E
-    E --> F[Person reviews<br/>and signs off]
+    E --> G[Model chooses ICD-10-CM codes<br/>from search results]
+    G --> F[Person reviews<br/>and signs off]
 ```
 
 - **Evidence verification:** each item must include a verbatim quote from the note. Items that still fail after revision
   are flagged for review.
 - **Clinical status:** items are classified as present, suspected, past, family history or absent.
+- **Code suggestions:** diagnoses get a suggested [ICD-10-CM code](#icd-10-cm-codes) from the official list, which a
+  person can confirm, change or remove.
 - **Question answering:** questions about one note are answered with quotes; extracted items can be searched and counted
   across notes.
 - **Service features:** REST API, review pages, role-based access, daily limits, backups, monitoring, Docker deployment and
@@ -57,6 +60,7 @@ develop the prompts or rules.
 - Precision is 83% to 86%, so results require human review.
 - The suspected-diagnosis rule misses about half of the doubtful diagnoses in hospital notes (it found 48%). A
   diagnosis shown as present may be unconfirmed.
+- About one suggested code in five is wrong, and suggestions are not meant for billing.
 - Verification confirms that the quoted text exists, not that it was interpreted correctly.
 - Extraction was evaluated on published case reports only. On hospital notes only the suspected-diagnosis rule has been
   measured, so extraction there may be worse.
@@ -98,6 +102,8 @@ and enter the key. Submitting a note or asking a question calls DeepSeek and cos
 | `GET /v1/extractions/{id}` | Note and status: `queued`, `running`, `succeeded` or `failed`; includes the result when done |
 | `POST /v1/extractions/{id}/items/{item_id}/review` | Reviewers: `confirm`, `edit`, `remove` or `reset` one item |
 | `POST /v1/extractions/{id}/items` | Reviewers: add an item the model missed |
+| `POST /v1/extractions/{id}/items/{item_id}/code` | Reviewers: set the code of a diagnosis with `{"code": "I10"}`, or remove it with `null` |
+| `POST /v1/codes/search` | Find ICD-10-CM codes by keyword with `{"query": "..."}`; calls no model |
 | `POST /v1/extractions/{id}/complete` | Reviewers: sign off the review |
 | `POST /v1/extractions/{id}/questions` | Ask `{"question": "..."}` about one note; answers with quotes |
 | `POST /v1/questions` | Ask across every note the caller can see |
@@ -180,6 +186,9 @@ patient does not have it.
 - A name that does not appear word for word in its evidence is not coloured; it is listed as needing a closer look.
 - Every item can be changed, not only those: passing the automatic check does not mean an item is right.
 - Reviewers can confirm, edit, remove, undo and add items. Evidence must be a quote from the note.
+- A diagnosis shows its ICD-10-CM code, marked "suggested" until a reviewer confirms it. Reviewers can also pick another
+  candidate, search the whole classification, or remove the code. Renaming the diagnosis discards its code.
+- A review can be signed off with codes still unconfirmed; they stay marked as suggested.
 - The model's output is never overwritten. Every action is recorded with the reviewer and the time.
 - A review can be signed off once nothing is waiting for a decision. Any later change reopens it.
 - Users who are not reviewers see the same pages, read-only. Notes are submitted through the API for now.
@@ -246,6 +255,9 @@ SITE_ADDRESS=notes.example.com
 BIND_ADDRESS=0.0.0.0
 HSTS_SECONDS=31536000
 ```
+
+Codes are suggested only if the [ICD-10-CM library](#icd-10-cm-codes) has been made on this computer before starting; the
+service reads it from `data/processed`. This mount has not been tried in Docker yet.
 
 The Docker database is separate from `data/app.db`. `docker compose down` keeps it; `down -v` deletes it together with
 the backups. A public domain has not been tried yet, only `localhost`.
@@ -320,7 +332,8 @@ would read stale results.
 3. **Revise**: ask again only about failed items, up to two rounds, then recheck. Fixes that lose key words are rejected.
 4. **Mark suspected diagnoses**: a diagnosis whose evidence uses words such as "suspected", "possible" or "cannot be
    excluded" gets the status `suspected`. This is a rule, not a model call.
-5. **Human review**: items that still fail are marked `[review]` or `[no evidence]`.
+5. **Suggest codes** (API and web page only): see [ICD-10-CM codes](#icd-10-cm-codes).
+6. **Human review**: items that still fail are marked `[review]` or `[no evidence]`.
 
 The model may drop an item only if its evidence is made up, and dropped items are listed. If a later step fails, the
 results so far are kept with a notice.
@@ -459,8 +472,9 @@ py -3.11 -m venv .venv-medspacy
 
 ### ICD-10-CM codes
 
-Suggests a code for each diagnosis with retrieval and a model (RAG). It is **not connected to the API or the web page
-yet**.
+Suggests a code for each diagnosis with retrieval and a model (RAG). The API does this after each extraction, which adds
+two model calls per 10 diagnoses. Diagnoses that are absent or belong to a relative get no code. If this step fails, the
+extraction is kept and the page says that codes are missing. Without the library described below, the step is skipped.
 
 1. The model rewrites the names in the wording of the classification, such as "ALS" to "amyotrophic lateral sclerosis".
 2. A keyword search finds up to 20 candidates for the original and the rewritten names.
@@ -557,3 +571,4 @@ finds more medications at the cost of more wrong ones, so overall it is a trade,
 - [x] Questions about one note and across notes
 - [x] Choice of model and own API keys; other providers not yet run with a real key
 - [x] Stage 6: deployment, limits, monitoring and backups; tried on localhost only
+- [x] ICD-10-CM code suggestions in the API and the review pages

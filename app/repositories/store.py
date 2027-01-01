@@ -8,20 +8,24 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
+from app.repositories.codes import Candidate
 from app.schema import Item
 from app.services.answering import NoteItems
+from app.services.coding import Suggestion
+from app.services.verification import normalize
 from app.workflows.extraction import CheckedItem, ExtractionResult
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
 Role = Literal["user", "reviewer"]
-Action = Literal["confirm", "edit", "remove", "reset", "add", "complete"]
+Action = Literal["confirm", "edit", "remove", "reset", "add", "complete", "code"]
+CodeState = Literal["none", "suggested", "confirmed", "cleared"]
 State = Literal["pending", "auto", "confirmed", "edited", "removed", "added", "dropped"]
 STATES: dict[Action, State] = {"confirm": "confirmed", "edit": "edited", "remove": "removed", "add": "added"}
 
@@ -36,7 +40,9 @@ PENDING = """
 # Any change after signing off reopens the review
 COMPLETE = """
     COALESCE((SELECT r.action FROM reviews r WHERE r.extraction_id = e.id ORDER BY r.id DESC LIMIT 1), '')
-    = 'complete'
+    = 'complete' AND NOT EXISTS (
+        SELECT 1 FROM code_reviews c WHERE c.extraction_id = e.id AND c.after_review =
+            (SELECT MAX(r.id) FROM reviews r WHERE r.extraction_id = e.id))
 """
 
 # Schema changes, applied in order. Never edit a released one; append a new one to change a table
@@ -117,6 +123,21 @@ MIGRATIONS = [
     CREATE INDEX questions_user ON questions (user_id, created_at);
     CREATE INDEX extractions_owner ON extractions (owner_id, created_at)
     """,
+    """
+    ALTER TABLE items ADD COLUMN coding TEXT;
+    ALTER TABLE extractions ADD COLUMN code_notice TEXT;
+    CREATE TABLE code_reviews (
+        id INTEGER PRIMARY KEY,
+        extraction_id TEXT NOT NULL REFERENCES extractions (id) ON DELETE CASCADE,
+        item_id INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+        reviewer_id INTEGER NOT NULL REFERENCES users (id),
+        name TEXT NOT NULL,
+        code TEXT,
+        after_review INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX code_reviews_extraction ON code_reviews (extraction_id)
+    """,
 ]
 
 
@@ -158,6 +179,8 @@ class Review:
     reviewer: str
     created_at: datetime
     content: Item | None = None  # the item as edited or added
+    code: Candidate | None = None  # for the action "code"; None means the item should have no code
+    name: str | None = None        # for the action "code": the item's name at that time
 
 
 @dataclass(frozen=True)
@@ -167,6 +190,20 @@ class StoredItem:
     checked: CheckedItem
     dropped: bool
     review: Review | None = None
+    code_review: Review | None = None
+
+    @property
+    def coding(self) -> tuple[CodeState, Candidate | None]:
+        """A code belongs to the name it was given for, so renaming the item discards it."""
+        def same(name: str) -> bool:
+            return normalize(name) == normalize(self.current.name)
+
+        if self.code_review and same(self.code_review.name):
+            return ("confirmed" if self.code_review.code else "cleared"), self.code_review.code
+        suggested = self.checked.coding.chosen if self.checked.coding else None
+        if suggested and same(self.checked.item.name):
+            return "suggested", suggested
+        return "none", None
 
     @property
     def state(self) -> State:
@@ -224,7 +261,19 @@ def to_user(row: sqlite3.Row) -> User:
 
 def to_checked(row: sqlite3.Row) -> CheckedItem:
     item = Item(**{name: row[name] for name in Item.model_fields})
-    return CheckedItem(item, row["verdict"], row["origin"], row["original_name"])
+    coding = None
+    if row["coding"]:
+        saved = json.loads(row["coding"])
+        candidates = [Candidate(**candidate) for candidate in saved["candidates"]]
+        coding = Suggestion(candidates, next((c for c in candidates if c.code == saved["chosen"]), None))
+    return CheckedItem(item, row["verdict"], row["origin"], row["original_name"], coding)
+
+
+def dump_coding(coding: Suggestion | None) -> str | None:
+    if coding is None:
+        return None
+    return json.dumps({"chosen": coding.chosen.code if coding.chosen else None,
+                       "candidates": [asdict(candidate) for candidate in coding.candidates]})
 
 
 def claim(path: Path) -> sqlite3.Connection:
@@ -314,7 +363,8 @@ class Store:
                 items=[to_checked(i) for i in items if not i["dropped"]],
                 dropped=[to_checked(i) for i in items if i["dropped"]],
                 notices=json.loads(row["notices"]), calls=row["calls"],
-                prompt_tokens=row["prompt_tokens"], completion_tokens=row["completion_tokens"])
+                prompt_tokens=row["prompt_tokens"], completion_tokens=row["completion_tokens"],
+                code_notice=row["code_notice"])
         return Job(id=row["id"], note=row["note"], status=row["status"],
                    created_at=datetime.fromisoformat(row["created_at"]), owner_id=row["owner_id"],
                    owner_name=row["owner_name"], started_at=when(row["started_at"]),
@@ -378,17 +428,17 @@ class Store:
     def succeed(self, job_id: str, result: ExtractionResult) -> None:
         """Write the result and status together, so a result is never half written."""
         rows = [(job_id, dropped, i.category, i.name, i.detail, i.status, i.evidence,
-                 checked.verdict, checked.origin, checked.original_name)
+                 checked.verdict, checked.origin, checked.original_name, dump_coding(checked.coding))
                 for dropped, group in ((False, result.items), (True, result.dropped))
                 for checked in group for i in (checked.item,)]
         with self._transaction() as db:
             db.executemany("INSERT INTO items (extraction_id, dropped, category, name, detail, status, "
-                           "evidence, verdict, origin, original_name) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+                           "evidence, verdict, origin, original_name, coding) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
             db.execute("UPDATE extractions SET status = 'succeeded', finished_at = ?, notices = ?, "
-                       "calls = ?, prompt_tokens = ?, completion_tokens = ? WHERE id = ?",
+                       "calls = ?, prompt_tokens = ?, completion_tokens = ?, code_notice = ? WHERE id = ?",
                        (now(), json.dumps(result.notices, ensure_ascii=False), result.calls,
-                        result.prompt_tokens, result.completion_tokens, job_id))
+                        result.prompt_tokens, result.completion_tokens, result.code_notice, job_id))
 
     def fail(self, job_id: str, error: str) -> None:
         with self._transaction() as db:
@@ -490,11 +540,21 @@ class Store:
             rows = db.execute("SELECT r.*, u.name AS reviewer FROM reviews r "
                               "JOIN users u ON u.id = r.reviewer_id "
                               "WHERE r.extraction_id = ? ORDER BY r.id", (job_id,)).fetchall()
+            codes = db.execute("SELECT c.*, u.name AS reviewer FROM code_reviews c "
+                               "JOIN users u ON u.id = c.reviewer_id "
+                               "WHERE c.extraction_id = ? ORDER BY c.id", (job_id,)).fetchall()
         history = [Review(r["item_id"], r["action"], r["reviewer"], datetime.fromisoformat(r["created_at"]),
                           Item.model_validate_json(r["content"]) if r["content"] else None) for r in rows]
         latest = {review.item_id: review for review in history}
-        stored = [StoredItem(i["id"], to_checked(i), bool(i["dropped"]), latest.get(i["id"])) for i in items]
-        return stored, history
+        code_history = [Review(
+            c["item_id"], "code", c["reviewer"], datetime.fromisoformat(c["created_at"]), name=c["name"],
+            code=Candidate(**json.loads(c["code"])) if c["code"] else None) for c in codes]
+        latest_code = {review.item_id: review for review in code_history}
+        stored = [StoredItem(i["id"], to_checked(i), bool(i["dropped"]), latest.get(i["id"]),
+                             latest_code.get(i["id"])) for i in items]
+        order = [(r["id"], 0) for r in rows] + [(c["after_review"], 1) for c in codes]
+        merged = sorted(zip(order, [*history, *code_history], strict=True), key=lambda pair: pair[0])
+        return stored, [review for _, review in merged]
 
     def review_item(self, job_id: str, item_id: int, reviewer_id: int, action: Action,
                     content: Item | None = None) -> bool:
@@ -505,6 +565,16 @@ class Store:
                 return False
             self._add_review(db, job_id, item_id, reviewer_id, action, content)
         return True
+
+    def review_code(self, job_id: str, item_id: int, reviewer_id: int, name: str,
+                    code: Candidate | None) -> None:
+        """Record the code a reviewer wants for an item with this name, or that it should have none."""
+        with self._transaction() as db:
+            db.execute("INSERT INTO code_reviews (extraction_id, item_id, reviewer_id, name, code, "
+                       "after_review, created_at) VALUES (?, ?, ?, ?, ?, "
+                       "(SELECT COALESCE(MAX(id), 0) FROM reviews WHERE extraction_id = ?), ?)",
+                       (job_id, item_id, reviewer_id, name, json.dumps(asdict(code)) if code else None,
+                        job_id, now()))
 
     def add_item(self, job_id: str, reviewer_id: int, checked: CheckedItem) -> None:
         """Add an item the model missed."""

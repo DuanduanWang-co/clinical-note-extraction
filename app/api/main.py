@@ -18,6 +18,9 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.api.models import (
     AnswerOut,
+    CodeIn,
+    CodeOut,
+    CodeSearchIn,
     DetailOut,
     ExtractionRequest,
     ItemIn,
@@ -44,10 +47,12 @@ from app.core.monitoring import (
 )
 from app.providers.base import Provider, ProviderError
 from app.providers.catalog import Catalog, Choice, ModelUnavailable
+from app.repositories.codes import CodeLibrary
 from app.repositories.store import Job, Store, User
 from app.schema import Item
 from app.services.auth import hash_key
 from app.services.verification import contains, verify
+from app.workflows.coding import Coder, can_have_code
 from app.workflows.extraction import CheckedItem
 from app.workflows.jobs import Jobs, LimitReached, QueueFull
 from app.workflows.questions import Questions, TooManyQuestions
@@ -58,14 +63,20 @@ MAX_ID = 2**63 - 1  # largest integer SQLite can store
 
 
 def create_app(provider: Provider | None = None, store: Store | None = None, catalog: Catalog | None = None,
-               **limits: int) -> FastAPI:
+               library: CodeLibrary | None = None, **limits: int) -> FastAPI:
     # Build these at startup so a wrong model setting, prompt file or database fails immediately
     configure_logging()
     settings = load_settings()
+    if library is None and provider is None and catalog is None:  # tests pass their own, or go without
+        if settings.codes_path.is_file():
+            library = CodeLibrary(settings.codes_path)
+        else:
+            log("codes_off", reason="No ICD-10-CM library. See pipelines/prepare_icd10.py")
     catalog = catalog or (Catalog.only(provider) if provider else Catalog.from_settings(settings))
     store = store or Store(settings.database_path)
     daily_questions = limits.pop("daily_questions", settings.daily_questions)
-    jobs = Jobs(catalog, store, **{"daily_notes": settings.daily_notes, **limits})
+    jobs = Jobs(catalog, store, coder=Coder(library) if library else None,
+                **{"daily_notes": settings.daily_notes, **limits})
     questions = Questions()
     app = FastAPI(title="Clinical Note Extraction", version="0.1.0",
                   description="For learning and demonstration only, not for clinical decisions. "
@@ -204,7 +215,7 @@ def create_app(provider: Provider | None = None, store: Store | None = None, cat
 
     @app.get("/v1/me")
     def me(user: CurrentUser) -> UserOut:
-        return UserOut(name=user.name, role=user.role)
+        return UserOut(name=user.name, role=user.role, codes=library.version if library else None)
 
     @app.get("/v1/models")
     def models(user: CurrentUser) -> list[ModelOut]:
@@ -251,6 +262,33 @@ def create_app(provider: Provider | None = None, store: Store | None = None, cat
         content = quoted(review.item, job) if review.item else None
         if not store.review_item(job.id, item_id, user.id, review.action, content):
             raise HTTPException(404, "No such item")
+        return detail(job)
+
+    def require_library() -> CodeLibrary:
+        if library is None:
+            raise HTTPException(409, "ICD-10-CM codes are not set up on this service")
+        return library
+
+    Codes = Annotated[CodeLibrary, Depends(require_library)]
+
+    @app.post("/v1/codes/search")
+    def search_codes(request: CodeSearchIn, user: CurrentUser, codes: Codes) -> list[CodeOut]:
+        """Find ICD-10-CM codes by keyword. No model is called. POST keeps the words out of addresses."""
+        return [CodeOut.build(candidate) for candidate in codes.search(request.query, 20)]
+
+    @app.post("/v1/extractions/{job_id}/items/{item_id}/code")
+    def set_code(item_id: Annotated[int, Path(ge=1, le=MAX_ID)], request: CodeIn, job: ReviewableJob,
+                 user: CurrentUser, codes: Codes) -> DetailOut:
+        """Confirm the suggested code, choose another, or remove it. Every decision is recorded."""
+        stored = next((item for item in store.review_state(job.id)[0] if item.id == item_id), None)
+        if stored is None:
+            raise HTTPException(404, "No such item")
+        if not can_have_code(stored.current) or stored.state in ("removed", "dropped"):
+            raise HTTPException(409, "Only diagnoses that the patient has or had can have a code")
+        code = codes.find(request.code) if request.code else None
+        if request.code and code is None:
+            raise HTTPException(422, f"Not a complete ICD-10-CM {codes.version} code")
+        store.review_code(job.id, item_id, user.id, stored.current.name, code)
         return detail(job)
 
     @app.post("/v1/extractions/{job_id}/complete")

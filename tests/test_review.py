@@ -169,7 +169,7 @@ def test_list_is_filtered_by_role_and_paged(clients, job_id, store):
 
 
 def test_me_and_pages(clients):
-    assert clients["rita"].get("/v1/me").json() == {"name": "rita", "role": "reviewer"}
+    assert clients["rita"].get("/v1/me").json() == {"name": "rita", "role": "reviewer", "codes": None}
     page = clients["rita"].get("/")
     assert page.status_code == 200 and "default-src 'self'" in page.headers["content-security-policy"]
     assert clients["rita"].get("/v1/me").headers["cache-control"] == "no-store"

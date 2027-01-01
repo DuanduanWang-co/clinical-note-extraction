@@ -14,6 +14,7 @@ from typing import Literal
 from app.core.prompts import Prompts
 from app.providers.base import Meter, Provider, ProviderError
 from app.schema import Item
+from app.services.coding import Suggestion
 from app.services.extraction import extract, find_missed, revise
 from app.services.uncertainty import mark_suspected
 from app.services.verification import Verdict, lost_words, normalize, verify
@@ -32,6 +33,7 @@ class CheckedItem:
     verdict: Verdict
     origin: Origin = "extract"
     original_name: str | None = None  # name before revision, None if never revised
+    coding: Suggestion | None = None  # suggested code, None if none was looked for
 
     @property
     def failed(self) -> bool:
@@ -50,6 +52,7 @@ class ExtractionResult:
     calls: int = 1
     dropped: list[CheckedItem] = field(default_factory=list)  # made-up evidence, and the model agreed to drop
     notices: list[str] = field(default_factory=list)          # unfinished steps; the whole note needs review
+    code_notice: str | None = None  # codes are missing; the extraction itself is complete
 
     @property
     def needs_review(self) -> bool:

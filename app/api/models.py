@@ -5,10 +5,22 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.providers.base import Meter
-from app.repositories.store import Action, Job, JobStatus, Review, Role, State, StoredItem, Summary
+from app.repositories.codes import Candidate
+from app.repositories.store import (
+    Action,
+    CodeState,
+    Job,
+    JobStatus,
+    Review,
+    Role,
+    State,
+    StoredItem,
+    Summary,
+)
 from app.schema import Category, Condition, Item, Status
 from app.services.answering import NoteAnswer, Outcome, SearchResult
 from app.services.verification import Verdict, find_spans
+from app.workflows.coding import can_have_code
 from app.workflows.extraction import Origin
 
 MAX_NOTE_LENGTH = 20_000
@@ -57,6 +69,19 @@ class ReviewIn(BaseModel):
         return self
 
 
+class CodeIn(BaseModel):
+    """The code a reviewer wants for an item; null if it should have none."""
+    model_config = ConfigDict(extra="forbid")
+
+    code: str | None = Field(max_length=10)
+
+
+class CodeSearchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=500)
+
+
 class QuestionIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -66,6 +91,7 @@ class QuestionIn(BaseModel):
 class UserOut(BaseModel):
     name: str
     role: Role
+    codes: str | None = Field(description="Version of the ICD-10-CM library; null if codes are not available")
 
 
 class ModelOut(BaseModel):
@@ -75,6 +101,34 @@ class ModelOut(BaseModel):
     host: str = Field(description="Where notes and questions are sent")
     needs_key: bool = Field(description="False for a local model without keys")
     has_shared_key: bool = Field(description="If false, send your own key in X-Model-Key")
+
+
+class CodeOut(BaseModel):
+    code: str
+    title: str
+    extension: bool = Field(description="The full code needs a 7th character, which is not given here")
+
+    @classmethod
+    def build(cls, candidate: Candidate) -> Self:
+        return cls(code=candidate.code, title=candidate.title, extension=candidate.extension)
+
+
+class CodingOut(BaseModel):
+    state: CodeState = Field(description="suggested: by the model, not checked by a person")
+    code: CodeOut | None
+    candidates: list[CodeOut] = Field(description="What the model could choose from")
+    reviewed_by: str | None
+    reviewed_at: datetime | None
+
+    @classmethod
+    def build(cls, stored: StoredItem) -> Self:
+        state, code = stored.coding
+        review = stored.code_review if state in ("confirmed", "cleared") else None
+        suggestion = stored.checked.coding
+        return cls(state=state, code=CodeOut.build(code) if code else None,
+                   candidates=[CodeOut.build(c) for c in suggestion.candidates] if suggestion else [],
+                   reviewed_by=review.reviewer if review else None,
+                   reviewed_at=review.created_at if review else None)
 
 
 class ItemContent(BaseModel):
@@ -96,6 +150,7 @@ class ItemOut(ItemContent):
     current: ItemContent
     spans: list[tuple[int, int]] = Field(description="Where the current evidence appears in the note")
     mentions: list[tuple[int, int]] = Field(description="Where the current name appears in that evidence")
+    coding: CodingOut | None = Field(description="ICD-10-CM code; only for diagnoses the patient has or had")
     reviewed_by: str | None
     reviewed_at: datetime | None
 
@@ -109,6 +164,7 @@ class ItemOut(ItemContent):
                    original_name=checked.original_name, needs_review=checked.needs_review, state=stored.state,
                    current=ItemContent(**stored.current.model_dump()),
                    spans=spans, mentions=mentions,
+                   coding=CodingOut.build(stored) if can_have_code(stored.current) else None,
                    reviewed_by=review.reviewer if review else None,
                    reviewed_at=review.created_at if review else None)
 
@@ -119,12 +175,14 @@ class ReviewOut(BaseModel):
     reviewer: str
     created_at: datetime
     content: ItemContent | None
+    code: CodeOut | None = Field(description="For the action code; null if the code was removed")
 
     @classmethod
     def build(cls, review: Review) -> Self:
         content = ItemContent(**review.content.model_dump()) if review.content else None
         return cls(item_id=review.item_id, action=review.action, reviewer=review.reviewer,
-                   created_at=review.created_at, content=content)
+                   created_at=review.created_at, content=content,
+                   code=CodeOut.build(review.code) if review.code else None)
 
 
 class ResultOut(BaseModel):
@@ -135,6 +193,7 @@ class ResultOut(BaseModel):
     dropped: list[ItemOut]
     history: list[ReviewOut]
     notices: list[str]
+    code_notice: str | None = Field(description="Why codes are missing, if they could not be suggested")
     calls: int
     prompt_tokens: int
     completion_tokens: int
@@ -143,7 +202,7 @@ class ResultOut(BaseModel):
     def build(cls, job: Job, items: list[StoredItem], history: list[Review]) -> Self:
         result = job.result
         return cls(needs_review=result.needs_review, notices=result.notices, calls=result.calls,
-                   pending=sum(i.state == "pending" for i in items),
+                   code_notice=result.code_notice, pending=sum(i.state == "pending" for i in items),
                    review_complete=bool(history) and history[-1].action == "complete",
                    items=[ItemOut.build(i, job.note) for i in items if not i.dropped],
                    dropped=[ItemOut.build(i, job.note) for i in items if i.dropped],

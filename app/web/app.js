@@ -13,7 +13,7 @@ const STATES = {
 };
 const ACTIONS = {
   confirm: "confirmed", edit: "edited", remove: "removed", reset: "undid the decision on", add: "added",
-  complete: "completed the review",
+  complete: "completed the review", code: "set the code of",
 };
 
 const main = document.getElementById("main");
@@ -528,6 +528,64 @@ function renderNote(job, selected, box) {
           "Use selected text as evidence")));
   }
 
+  // Choose another code: starts with what the model could choose from, and searches the whole classification
+  function codeForm(item, oncancel) {
+    const { candidates, code } = item.coding;
+    const input = el("input", { name: "query", maxLength: 500, required: true, autocomplete: "off",
+      value: item.current.name, ariaLabel: "Search ICD-10-CM codes" });
+    const results = el("div", { className: "codes", role: "group", ariaLabel: "Codes" });
+    const show = (found, empty) => results.replaceChildren(...found.map((c) => el("button", {
+      type: "button", "aria-pressed": String(c.code === code?.code), onclick: () => setCode(item, c.code, true),
+    }, el("b", {}, c.code), ` ${c.title}`)), found.length ? "" : el("p", {}, empty));
+    const search = async (event) => {
+      event.preventDefault();
+      const query = input.value.trim();
+      if (!query) return;
+      say();
+      try {
+        const found = await api("/codes/search", { query });
+        if (query === input.value.trim()) show(found, "No code found. Try other words.");
+      } catch (error) {
+        say(error.message);
+      }
+    };
+    show(candidates, "Search for a code by name.");
+    return el("form", { className: "edit", onsubmit: search },
+      el("div", { className: "search wide" }, input, el("button", { className: "primary" }, "Search")),
+      el("div", { className: "wide" }, results),
+      el("div", { className: "bar wide" }, el("button", { type: "button", onclick: oncancel }, "Cancel")));
+  }
+
+  const setCode = (item, code, fromForm = false) => send(`/items/${item.id}/code`, { code }, item.id, fromForm);
+
+  function codeBlock(item) {
+    const { state, code, reviewed_by: by, reviewed_at: at } = item.coding;
+    const editable = canReview && user.codes && !isLeftOut(item);
+    if (state === "none" && !editable) return null;
+    const title = { suggested: "Suggested code, not checked", confirmed: `Code confirmed by ${by}, ${time(at)}`,
+      cleared: `Code removed by ${by}, ${time(at)}`, none: "No code suggested" }[state];
+    const block = el("div", { className: `code ${state}` }, el("p", {}, title),
+      code ? el("p", { className: "chosen" }, el("b", {}, code.code), ` ${code.title}`,
+        code.extension ? el("small", {}, " (needs a 7th character)") : null) : null);
+    if (!editable) return block;
+    const actions = el("div", { className: "actions" });
+    const button = (text, onclick) => actions.append(el("button", { type: "button", onclick }, text));
+    if (state === "suggested") button("Confirm code", () => setCode(item, code.code));
+    button(code ? "Change code" : "Choose a code", () => {
+      if (formIsOpen()) return;
+      const edit = codeForm(item, () => {
+        edit.remove();
+        actions.hidden = false;
+      });
+      actions.hidden = true;
+      block.append(edit);
+      edit.elements.query.focus();
+    });
+    if (code) button("Remove code", () => setCode(item, null));
+    block.append(actions);
+    return block;
+  }
+
   // One row; selecting it opens the evidence and the review actions
   function card(item) {
     const now = item.current;
@@ -562,9 +620,14 @@ function renderNote(job, selected, box) {
       if (decided && item.state !== "added") button("Undo", () => decide("reset"));
       body.append(actions);
     }
+    const coding = item.coding ? codeBlock(item) : null;
+    if (coding) body.append(coding);
+    const code = isLeftOut(item) ? null : item.coding?.code;
     const node = el("li", { className: `item ${item.state} ${now.status}` },
       el("button", { type: "button", className: "head", "aria-expanded": "false", onclick: () => select(item) },
-        el("span", { className: "name" }, now.name), el("span", { className: "detail" }, now.detail),
+        el("span", { className: "name" }, now.name,
+          code ? el("small", { className: item.coding.state }, code.code,
+            item.coding.state === "suggested" ? " suggested" : "") : null), el("span", { className: "detail" }, now.detail),
         el("span", { className: "status" }, STATUSES[now.status]),
         label ? el("span", { className: `tag ${tone}` }, label) : null),
       body);
@@ -631,6 +694,7 @@ function renderNote(job, selected, box) {
         className: "primary", disabled: result.pending > 0, onclick: () => send("/complete", {}, selected),
       }, "Sign off") : null),
     ...(result?.notices ?? []).map((notice) => el("p", { className: "notice" }, `${notice} Check the whole note.`)),
+    result?.code_notice ? el("p", { className: "notice" }, result.code_notice) : "",
     result ? el("div", { className: "legend", role: "group", ariaLabel: "Show one category" }, ...tabs.values()) : "",
     result ? el("p", { className: "soft key" }, "Select a colour to show only that category. ",
       el("mark", { className: "sample negated" }, "Dashed"), " means the note says the patient does not have it.") : "",
@@ -654,6 +718,7 @@ function history(result) {
     el("summary", {}, `History (${result.history.length})`),
     el("ol", { className: "history" }, ...result.history.map((h) => el("li", {},
       `${time(h.created_at)}: ${h.reviewer} ${ACTIONS[h.action]}${h.item_id ? ` “${names.get(h.item_id)}”` : ""}`,
+      h.action === "code" ? ` to ${h.code ? `${h.code.code} ${h.code.title}` : "none"}` : "",
       h.action === "edit" ? ` to “${h.content.name}” (${STATUSES[h.content.status].toLowerCase()})` : ""))));
 }
 

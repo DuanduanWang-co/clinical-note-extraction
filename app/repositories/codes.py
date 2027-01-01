@@ -62,6 +62,15 @@ class CodeLibrary:
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.uri, uri=True)
 
+    def find(self, code: str) -> Candidate | None:
+        connection = self._connect()
+        try:
+            row = connection.execute("SELECT code, title, extension FROM codes WHERE code = ?",
+                                     (code,)).fetchone()
+        finally:
+            connection.close()
+        return Candidate(row[0], row[1], "", bool(row[2])) if row else None
+
     def has(self, code: str) -> bool:
         """Whether code is in this version, with or without its 7th character."""
         base = code[:7].rstrip("X").rstrip(".")

@@ -18,8 +18,11 @@ services:
     env_file: .env
     environment:
       DATABASE_PATH: data/app.db
+      CODES_PATH: codes/icd10cm.db
     tmpfs: [/tmp]
-    volumes: ["data:/app/data"]
+    volumes:
+      - data:/app/data
+      - ./data/processed:/app/codes:ro  # the ICD-10-CM library; without it, no codes are suggested
     stop_grace_period: 30s
     # No ports: only the proxy can reach it
 

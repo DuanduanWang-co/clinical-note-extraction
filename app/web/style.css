@@ -73,6 +73,8 @@ section .item:first-child { border-top: 0; }
 .item .head:hover { background: var(--ground); }
 .item .head:focus-visible { outline-offset: -2px; }
 .item .name { font-weight: 600; }
+.item .name small { display: block; width: fit-content; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--good); }
+.item .name small.suggested { color: var(--soft); border-bottom: 1px dashed var(--soft); }
 .item .detail, .item .status { color: var(--soft); font-size: 14px; }
 .item.suspected .status { color: var(--warn); font-weight: 600; }
 .item.negated .name { font-weight: 400; color: var(--soft); }
@@ -84,6 +86,13 @@ section .item:first-child { border-top: 0; }
 .item blockquote { margin: 0; padding: 6px 10px; background: var(--mark); border-radius: 4px; font: 15px/1.6 Georgia, "Times New Roman", serif; overflow-wrap: anywhere; }
 .item p { margin: 6px 0 0; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
 .item p.why { color: var(--warn); }
+.item .code { margin-top: 10px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.item .code p { margin: 0; }
+.item .code .chosen { color: var(--ink); font-size: 15px; }
+.search { display: flex; gap: 8px; }
+.search input { flex: 1; min-width: 0; }
+.codes { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.codes button { text-align: left; overflow-wrap: anywhere; }
 .item .actions { display: flex; gap: 6px; margin-top: 8px; }
 .item .actions button { padding: 3px 12px; }
 
